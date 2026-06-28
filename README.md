@@ -1,11 +1,16 @@
-# zenraw [![CI](https://img.shields.io/github/actions/workflow/status/imazen/zenraw/ci.yml?style=flat-square)](https://github.com/imazen/zenraw/actions/workflows/ci.yml) [![crates.io](https://img.shields.io/crates/v/zenraw.svg?style=flat-square)](https://crates.io/crates/zenraw) [![docs.rs](https://img.shields.io/docsrs/zenraw?style=flat-square)](https://docs.rs/zenraw) [![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue.svg?style=flat-square)](https://github.com/imazen/zenraw#license) [![MSRV: 1.93](https://img.shields.io/badge/MSRV-1.93-blue.svg?style=flat-square)](https://doc.rust-lang.org/cargo/reference/manifest.html#the-rust-version-field)
+# zenraw [![CI](https://img.shields.io/github/actions/workflow/status/imazen/zenraw/ci.yml?style=flat-square&label=CI)](https://github.com/imazen/zenraw/actions/workflows/ci.yml) [![crates.io](https://img.shields.io/crates/v/zenraw?style=flat-square)](https://crates.io/crates/zenraw) [![lib.rs](https://img.shields.io/crates/v/zenraw?style=flat-square&label=lib.rs&color=blue)](https://lib.rs/crates/zenraw) [![docs.rs](https://img.shields.io/docsrs/zenraw?style=flat-square)](https://docs.rs/zenraw) [![MSRV](https://img.shields.io/badge/MSRV-1.93-blue?style=flat-square)](https://doc.rust-lang.org/cargo/reference/manifest.html#the-rust-version-field) [![license](https://img.shields.io/badge/license-AGPL--3.0%20%2F%20Commercial-blue?style=flat-square)](#license)
 
-Camera RAW and DNG decoder in safe Rust. Display-ready sRGB output by default
-(`OutputMode::Develop`, u16); scene-referred linear f32 is opt-in
-(`OutputMode::Linear`). Three swappable backends for different camera coverage
-vs. dependency tradeoffs.
+Camera RAW and DNG decoder in pure Rust (`#![forbid(unsafe_code)]`).
+Display-ready sRGB output by default (`OutputMode::Develop`, u16); scene-referred
+linear f32 is opt-in (`OutputMode::Linear`). Three swappable backends trade camera
+coverage against dependency weight.
 
 ## Quick start
+
+```toml
+[dependencies]
+zenraw = "0.2.0"
+```
 
 ```rust
 use zenraw::{decode, RawDecodeConfig};
@@ -145,6 +150,14 @@ That guard is not total, and you should not rely on it alone for hostile uploads
   double-panic, or an allocation failure under that profile), and the broader
   decode path has not been exhaustively proven panic-free on adversarial input.
 
+The big sensor-sized allocations (the normalized sensor buffer, the demosaiced
+`RGB f32` buffer, and the crop copy) go through a **fallible** allocation path:
+an out-of-memory allocation returns `RawError::LimitExceeded` rather than
+aborting. Combined with the up-front `with_max_pixels` / `with_max_decode_bytes`
+caps, a crafted header that demands gigabytes is rejected before allocating, or
+fails gracefully if it slips past. (With the `zencodec` feature, the fallibility
+is driven by `ResourceLimits::prefer_fallible_allocations`.)
+
 For a server decoding untrusted RAW, wrap the call so a panic can't take down the
 worker — run it on an isolated thread (a panicking thread unwinds without killing
 the process) or in your own `std::panic::catch_unwind`, and keep the resource
@@ -218,15 +231,18 @@ Plus many more via rawler. Detection works on file content, not extension.
 `RawDecodeConfig` is `#[non_exhaustive]`; build it with the `with_*` builders:
 
 ```rust
-use zenraw::{RawDecodeConfig, DemosaicMethod, OutputMode};
+use zenraw::{RawDecodeConfig, DemosaicMethod, OutputMode, OutputPrimaries};
 
 let config = RawDecodeConfig::default()
     .with_demosaic(DemosaicMethod::MalvarHeCutler) // or Bilinear
     .with_output(OutputMode::Linear)               // Develop (u16 sRGB, default) | Linear (f32) | CameraRaw (f32)
+    .with_target(OutputPrimaries::DisplayP3)       // Srgb (default) | DisplayP3 | Bt2020 (Develop/Linear only)
+    .with_exposure_ev(0.0)                          // exposure compensation in stops (2^ev); Develop/Linear only
+    .with_wb([1.0, 1.0, 1.0])                       // override the as-shot white balance (RGB multipliers)
     .with_crop(true)                               // use the camera's crop / active area
     .with_orientation(true)                        // apply the EXIF rotation/flip
-    .with_max_pixels(120_000_000)                  // reject images above this (width × height)
-    .with_max_decode_bytes(1024 * 1024 * 1024);    // cap the intermediate RGB-f32 working set (server DoS guard)
+    .with_max_pixels(120_000_000)                  // reject images above this (width × height); default 200 MP
+    .with_max_decode_bytes(1024 * 1024 * 1024);    // cap the intermediate RGB-f32 working set; default 1 GiB
 ```
 
 ## zencodec integration
@@ -245,92 +261,39 @@ let info = job.probe(data)?;
 println!("{}x{}, orientation={}", info.width, info.height, info.orientation());
 ```
 
-The zencodec integration populates `ImageInfo` with orientation, bit depth,
-and XMP metadata (when the `xmp` feature is enabled).
+The zencodec integration populates `ImageInfo` with orientation, bit depth, and
+XMP metadata (when the `xmp` feature is enabled), honors `OrientationHint`
+(default `Preserve`), and routes allocations through
+`ResourceLimits::prefer_fallible_allocations`. The adapter also implements
+`estimate_decode_resources`, predicting peak memory (≈ 3× the `RGB f32` working
+set plus fixed overhead), serial threading, and wall-time for resource-aware
+schedulers.
+
+<!-- crates.io:skip-start -->
+## Benchmarks
+
+zenraw ships two profiling harnesses rather than a cross-codec comparison:
+`benches/decode_bench.rs` (decode + probe throughput, via [zenbench]) and
+`examples/heaptrack_decode.rs` (heap-allocation profile). Both run against a
+local RAW corpus that isn't committed — RAW files are large and licensing-
+encumbered — so fetch one public sample per format with `just fetch-samples`
+(pulls from [raw.pixls.us](https://raw.pixls.us)), then `just bench` or
+`just heaptrack-decode`. Methodology and exact repro live in
+[benchmarks/README.md](https://github.com/imazen/zenraw/blob/main/benchmarks/README.md).
+
+No throughput numbers are committed here — they are hardware-dependent; reproduce
+them locally with the commands above.
+<!-- crates.io:skip-end -->
 
 ## AI-Generated Code Notice
 
 Developed with Claude (Anthropic). Not all code manually reviewed.
 Review critical paths before production use.
 
-## Image tech I maintain
-
-| | |
-|:--|:--|
-| State of the art codecs* | [zenjpeg] · [zenpng] · [zenwebp] · [zengif] · [zenavif] ([rav1d-safe] · [zenrav1e] · [zenavif-parse] · [zenavif-serialize]) · [zenjxl] ([jxl-encoder] · [zenjxl-decoder]) · [zentiff] · [zenbitmaps] · [heic] · **zenraw** · [zenpdf] · [ultrahdr] · [mozjpeg-rs] · [webpx] |
-| Compression | [zenflate] · [zenzop] |
-| Processing | [zenresize] · [zenfilters] · [zenquant] · [zenblend] |
-| Metrics | [zensim] · [fast-ssim2] · [butteraugli] · [resamplescope-rs] · [codec-eval] · [codec-corpus] |
-| Pixel types & color | [zenpixels] · [zenpixels-convert] · [linear-srgb] · [garb] |
-| Pipeline | [zenpipe] · [zencodec] · [zencodecs] · [zenlayout] · [zennode] |
-| ImageResizer | [ImageResizer] (C#) — 24M+ NuGet downloads across all packages |
-| [Imageflow][] | Image optimization engine (Rust) — [.NET][imageflow-dotnet] · [node][imageflow-node] · [go][imageflow-go] — 9M+ NuGet downloads across all packages |
-| [Imageflow Server][] | [The fast, safe image server](https://www.imazen.io/) (Rust+C#) — 552K+ NuGet downloads, deployed by Fortune 500s and major brands |
-
-<sub>* as of 2026</sub>
-
-### General Rust awesomeness
-
-[archmage] · [magetypes] · [enough] · [whereat] · [zenbench] · [cargo-copter]
-
-[And other projects](https://www.imazen.io/open-source) · [GitHub @imazen](https://github.com/imazen) · [GitHub @lilith](https://github.com/lilith) · [lib.rs/~lilith](https://lib.rs/~lilith) · [NuGet](https://www.nuget.org/profiles/imazen) (over 30 million downloads / 87 packages)
-
-[zenjpeg]: https://crates.io/crates/zenjpeg
-[zenpng]: https://crates.io/crates/zenpng
-[zenwebp]: https://crates.io/crates/zenwebp
-[zengif]: https://crates.io/crates/zengif
-[zenavif]: https://crates.io/crates/zenavif
-[rav1d-safe]: https://crates.io/crates/rav1d-safe
-[zenrav1e]: https://crates.io/crates/zenrav1e
-[zenavif-parse]: https://crates.io/crates/zenavif-parse
-[zenavif-serialize]: https://crates.io/crates/zenavif-serialize
-[zenjxl]: https://crates.io/crates/zenjxl
-[jxl-encoder]: https://crates.io/crates/jxl-encoder
-[zenjxl-decoder]: https://crates.io/crates/zenjxl-decoder
-[zentiff]: https://crates.io/crates/zentiff
-[zenbitmaps]: https://crates.io/crates/zenbitmaps
-[heic]: https://crates.io/crates/heic
-[zenpdf]: https://crates.io/crates/zenpdf
-[ultrahdr]: https://crates.io/crates/ultrahdr
-[mozjpeg-rs]: https://crates.io/crates/mozjpeg-rs
-[webpx]: https://crates.io/crates/webpx
-[zenflate]: https://crates.io/crates/zenflate
-[zenzop]: https://crates.io/crates/zenzop
-[zenresize]: https://crates.io/crates/zenresize
-[zenfilters]: https://crates.io/crates/zenfilters
-[zenquant]: https://crates.io/crates/zenquant
-[zenblend]: https://crates.io/crates/zenblend
-[zensim]: https://crates.io/crates/zensim
-[fast-ssim2]: https://crates.io/crates/fast-ssim2
-[butteraugli]: https://crates.io/crates/butteraugli
-[resamplescope-rs]: https://crates.io/crates/resamplescope-rs
-[codec-eval]: https://crates.io/crates/codec-eval
-[codec-corpus]: https://crates.io/crates/codec-corpus
-[zenpixels]: https://crates.io/crates/zenpixels
-[zenpixels-convert]: https://crates.io/crates/zenpixels-convert
-[linear-srgb]: https://crates.io/crates/linear-srgb
-[garb]: https://crates.io/crates/garb
-[zenpipe]: https://crates.io/crates/zenpipe
-[zencodec]: https://crates.io/crates/zencodec
-[zencodecs]: https://crates.io/crates/zencodecs
-[zenlayout]: https://crates.io/crates/zenlayout
-[zennode]: https://crates.io/crates/zennode
-[ImageResizer]: https://imageresizing.net
-[Imageflow]: https://github.com/imazen/imageflow
-[imageflow-dotnet]: https://www.nuget.org/packages/Imageflow.AllPlatforms
-[imageflow-node]: https://www.npmjs.com/package/@imazen/imageflow-node
-[imageflow-go]: https://github.com/imazen/imageflow-go
-[Imageflow Server]: https://github.com/imazen/imageflow-dotnet-server
-[archmage]: https://crates.io/crates/archmage
-[magetypes]: https://crates.io/crates/magetypes
-[enough]: https://crates.io/crates/enough
-[whereat]: https://crates.io/crates/whereat
-[zenbench]: https://crates.io/crates/zenbench
-[cargo-copter]: https://crates.io/crates/cargo-copter
-
 ## License
 
-Dual-licensed: [AGPL-3.0](LICENSE-AGPL3) or [commercial](LICENSE-COMMERCIAL).
+Dual-licensed: [AGPL-3.0](https://github.com/imazen/zenraw/blob/main/LICENSE-AGPL3)
+or [commercial](https://github.com/imazen/zenraw/blob/main/LICENSE-COMMERCIAL).
 
 I've maintained and developed open-source image server software — and the 40+
 library ecosystem it depends on — full-time since 2011. Fifteen years of
@@ -351,4 +314,87 @@ Support sustainable and secure software; swap patch tuesday for patch leap-year.
   [Pricing & 60-day free trial →](https://www.imazen.io/pricing)
 - **AGPL v3** — Free and open. Share your source if you distribute.
 
-See [LICENSE-COMMERCIAL](LICENSE-COMMERCIAL) for details.
+See [LICENSE-COMMERCIAL](https://github.com/imazen/zenraw/blob/main/LICENSE-COMMERCIAL)
+for details.
+
+## Image tech I maintain
+
+| | |
+|:--|:--|
+| **Codecs** ¹ | [zenjpeg] · [zenpng] · [zenwebp] · [zengif] · [zenavif] · [zenjxl] · [zenbitmaps] · [heic] · [zentiff] · [zenpdf] · [zensvg] · [zenjp2] · **zenraw** · [ultrahdr] |
+| Codec internals | [zenjxl-decoder] · [jxl-encoder] · [zenrav1e] · [rav1d-safe] · [zenavif-parse] · [zenavif-serialize] |
+| Compression | [zenflate] · [zenzop] · [zenzstd] |
+| Processing | [zenresize] · [zenquant] · [zenblend] · [zenfilters] · [zensally] · [zentone] |
+| Pixels & color | [zenpixels] · [zenpixels-convert] · [linear-srgb] · [garb] |
+| Pipeline & framework | [zenpipe] · [zencodec] · [zencodecs] · [zenlayout] · [zennode] · [zenwasm] · [zentract] |
+| Metrics | [zensim] · [fast-ssim2] · [butteraugli] · [zenmetrics] · [resamplescope-rs] |
+| Pickers & ML | [zenanalyze] · [zenpredict] · [zenpicker] |
+| Products | [Imageflow] image engine ([.NET][imageflow-dotnet] · [Node][imageflow-node] · [Go][imageflow-go]) · [Imageflow Server] · [ImageResizer] (C#) |
+
+<sub>¹ pure-Rust, `#![forbid(unsafe_code)]` codecs, as of 2026</sub>
+
+### General Rust awesomeness
+
+[zenbench] · [archmage] · [magetypes] · [enough] · [whereat] · [cargo-copter]
+
+[Open source](https://www.imazen.io/open-source) · [@imazen](https://github.com/imazen) · [@lilith](https://github.com/lilith) · [lib.rs/~lilith](https://lib.rs/~lilith)
+
+[zenjpeg]: https://github.com/imazen/zenjpeg
+[zenpng]: https://github.com/imazen/zenpng
+[zenwebp]: https://github.com/imazen/zenwebp
+[zengif]: https://github.com/imazen/zengif
+[zenavif]: https://github.com/imazen/zenavif
+[zenjxl]: https://github.com/imazen/zenjxl
+[zenbitmaps]: https://github.com/imazen/zenbitmaps
+[heic]: https://github.com/imazen/heic
+[zentiff]: https://github.com/imazen/zentiff
+[zenpdf]: https://github.com/imazen/zenpdf
+[zensvg]: https://github.com/imazen/zenextras
+[zenjp2]: https://github.com/imazen/zenextras
+[ultrahdr]: https://github.com/imazen/ultrahdr
+[zenjxl-decoder]: https://github.com/imazen/zenjxl-decoder
+[jxl-encoder]: https://github.com/imazen/jxl-encoder
+[zenrav1e]: https://github.com/imazen/zenrav1e
+[rav1d-safe]: https://github.com/imazen/rav1d-safe
+[zenavif-parse]: https://github.com/imazen/zenavif-parse
+[zenavif-serialize]: https://github.com/imazen/zenavif-serialize
+[zenflate]: https://github.com/imazen/zenflate
+[zenzop]: https://github.com/imazen/zenzop
+[zenzstd]: https://github.com/imazen/zenzstd
+[zenresize]: https://github.com/imazen/zenresize
+[zenquant]: https://github.com/imazen/zenquant
+[zenblend]: https://github.com/imazen/zenblend
+[zenfilters]: https://github.com/imazen/zenfilters
+[zensally]: https://github.com/imazen/zensally
+[zentone]: https://github.com/imazen/zentone
+[zenpixels]: https://github.com/imazen/zenpixels
+[zenpixels-convert]: https://github.com/imazen/zenpixels
+[linear-srgb]: https://github.com/imazen/linear-srgb
+[garb]: https://github.com/imazen/garb
+[zenpipe]: https://github.com/imazen/zenpipe
+[zencodec]: https://github.com/imazen/zencodec
+[zencodecs]: https://github.com/imazen/zencodecs
+[zenlayout]: https://github.com/imazen/zenlayout
+[zennode]: https://github.com/imazen/zennode
+[zenwasm]: https://github.com/imazen/zenwasm
+[zentract]: https://github.com/imazen/zentract
+[zensim]: https://github.com/imazen/zensim
+[fast-ssim2]: https://github.com/imazen/fast-ssim2
+[butteraugli]: https://github.com/imazen/butteraugli
+[zenmetrics]: https://github.com/imazen/zenmetrics
+[resamplescope-rs]: https://github.com/imazen/resamplescope-rs
+[zenanalyze]: https://github.com/imazen/zenanalyze
+[zenpredict]: https://github.com/imazen/zenanalyze
+[zenpicker]: https://github.com/imazen/zenanalyze
+[zenbench]: https://github.com/imazen/zenbench
+[archmage]: https://github.com/imazen/archmage
+[magetypes]: https://github.com/imazen/archmage
+[enough]: https://github.com/imazen/enough
+[whereat]: https://github.com/lilith/whereat
+[cargo-copter]: https://github.com/imazen/cargo-copter
+[Imageflow]: https://github.com/imazen/imageflow
+[Imageflow Server]: https://github.com/imazen/imageflow-dotnet-server
+[ImageResizer]: https://github.com/imazen/resizer
+[imageflow-dotnet]: https://github.com/imazen/imageflow-dotnet
+[imageflow-node]: https://github.com/imazen/imageflow-node
+[imageflow-go]: https://github.com/imazen/imageflow-go
