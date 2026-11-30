@@ -335,9 +335,9 @@ fn remap_pixels(
     use zenpixels::{PixelBuf, SampleType};
 
     let format = src.format().clone();
-    let bpp = format.layout.bytes_per_pixel();
-    let samples = width as usize * height as usize * format.layout.channels();
-    let mut out = match format.layout.sample {
+    let bpp = format.layout().bytes_per_pixel();
+    let samples = width as usize * height as usize * format.layout().channels();
+    let mut out = match format.layout().sample() {
         SampleType::U16 => PixelBuf::from_samples(
             alloc_zeroed::<u16>(alloc_pref, true, samples)?,
             width,
@@ -392,7 +392,7 @@ mod tests {
             zenpixels::PixelFormat::RGBF32_LINEAR,
         ] {
             let (w, h) = (5usize, 3usize);
-            let bpp = descriptor.layout.bytes_per_pixel();
+            let bpp = descriptor.layout().bytes_per_pixel();
             let stride = (w * bpp).next_multiple_of(4) + 4;
             let mut storage = vec![0xa5a5_a5a5u32; stride * h / 4];
             let bytes = bytemuck::cast_slice_mut::<u32, u8>(&mut storage);

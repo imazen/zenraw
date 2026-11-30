@@ -523,7 +523,7 @@ impl<'a> zencodec::decode::DecodeJob<'a> for RawDecodeJob {
         let bytes_per_pixel = config
             .output
             .pixel_format(config.target.to_color_primaries())
-            .layout
+            .layout()
             .bytes_per_pixel() as u64;
         let estimated_bytes = info.width as u64 * info.height as u64 * bytes_per_pixel;
         self.limits
@@ -620,7 +620,7 @@ impl RawIncremental {
         let output = preferred_output(job.config.output, preferred);
         let output_bytes_per_pixel = output
             .pixel_format(job.config.target.to_color_primaries())
-            .layout
+            .layout()
             .bytes_per_pixel() as u64;
         let probe_job = RawDecodeJob {
             config: job.config.clone(),
@@ -833,9 +833,9 @@ pub struct RawDecoder<'a> {
 // Preferences select the full-width RGB f32 layout. RAW color development and
 // target primaries remain controlled by the native config.
 fn preferred_output(configured: OutputMode, preferred: &[PixelFormat]) -> OutputMode {
-    let linear_layout = PixelFormat::RGBF32_LINEAR.layout;
+    let linear_layout = PixelFormat::RGBF32_LINEAR.layout();
     if configured != OutputMode::LinearExtended
-        && preferred.iter().any(|fmt| fmt.layout == linear_layout)
+        && preferred.iter().any(|fmt| fmt.layout() == linear_layout)
     {
         OutputMode::Linear
     } else {
@@ -1084,7 +1084,7 @@ mod orientation_tests {
         use zenpixels::{Cicp, ColorOrigin, FloatFacts, Primaries, SampleFacts};
 
         let origin = ColorOrigin::from_cicp(Cicp::new(9, 13, 0, true));
-        let format = PixelFormat::RGBF32_LINEAR.with_primaries(Primaries::DisplayP3);
+        let format = crate::decode::OutputMode::Linear.pixel_format(Primaries::DisplayP3);
         let samples = vec![[2.0f32, -0.25, 0.5], [4.0, 0.5, 0.25]];
         let mut buf = PixelBuf::from_typed(samples, 1, 2, format.clone())
             .unwrap()

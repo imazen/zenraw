@@ -125,7 +125,9 @@ fn output_info_camera_raw_primaries_unknown() {
     let output_info = job.output_info(&data).expect("output_info failed");
     assert_eq!(
         output_info.native_format,
-        zenpixels::PixelFormat::RGBF32_LINEAR.with_primaries(zenpixels::Primaries::Unknown)
+        zenpixels::PixelFormat::RGBF32_LINEAR
+            .with_primaries(zenpixels::Primaries::Unknown)
+            .unwrap()
     );
 }
 
@@ -143,7 +145,7 @@ fn output_info_display_p3_primaries() {
     let output_info = job.output_info(&data).expect("output_info failed");
     assert_eq!(
         output_info.native_format,
-        zenpixels::PixelFormat::RGB16_SRGB.with_primaries(zenpixels::Primaries::DisplayP3)
+        zenpixels::PixelFormat::RGB16_DISPLAY_P3
     );
 }
 
@@ -287,7 +289,9 @@ fn decode_bt2020_primaries() {
 
     assert_eq!(
         output.pixel_format(),
-        &zenpixels::PixelFormat::RGBF32_LINEAR.with_primaries(zenpixels::Primaries::Bt2020)
+        &zenpixels::PixelFormat::RGBF32_LINEAR
+            .with_primaries(zenpixels::Primaries::Bt2020)
+            .unwrap()
     );
 }
 
@@ -309,7 +313,7 @@ fn decode_display_p3_develop() {
 
     assert_eq!(
         output.pixel_format(),
-        &zenpixels::PixelFormat::RGB16_SRGB.with_primaries(zenpixels::Primaries::DisplayP3)
+        &zenpixels::PixelFormat::RGB16_DISPLAY_P3
     );
 }
 

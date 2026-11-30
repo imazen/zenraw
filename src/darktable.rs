@@ -336,7 +336,7 @@ pub fn decode_file(path: &Path, config: &DtConfig) -> Result<RawDecodeOutput> {
         DtColorProfile::LinearRec2020 => crate::decode::make_output(
             pixels_f32,
             info,
-            PixelFormat::RGBF32_LINEAR.with_primaries(Primaries::Bt2020),
+            crate::decode::OutputMode::Linear.pixel_format(Primaries::Bt2020),
         ),
     }
 }

@@ -284,7 +284,7 @@ fn decode_real_raw_file() {
     let output_p3 = zenraw::decode(&data, &config_p3, None).expect("P3 decode");
     assert_eq!(
         output_p3.pixels.format(),
-        &zenpixels::PixelFormat::RGB16_SRGB.with_primaries(zenpixels::Primaries::DisplayP3)
+        &zenpixels::PixelFormat::RGB16_DISPLAY_P3
     );
 
     // Test decode with BT.2020 linear
@@ -294,7 +294,9 @@ fn decode_real_raw_file() {
     let output_bt2020 = zenraw::decode(&data, &config_bt2020, None).expect("BT.2020 decode");
     assert_eq!(
         output_bt2020.pixels.format(),
-        &zenpixels::PixelFormat::RGB16_SRGB.with_primaries(zenpixels::Primaries::Bt2020)
+        &zenpixels::PixelFormat::RGB16_SRGB
+            .with_primaries(zenpixels::Primaries::Bt2020)
+            .unwrap()
     );
 
     // Test CameraRaw reports Unknown primaries
@@ -302,7 +304,9 @@ fn decode_real_raw_file() {
     let output_raw = zenraw::decode(&data, &config_raw, None).expect("CameraRaw decode");
     assert_eq!(
         output_raw.pixels.format(),
-        &zenpixels::PixelFormat::RGBF32_LINEAR.with_primaries(zenpixels::Primaries::Unknown)
+        &zenpixels::PixelFormat::RGBF32_LINEAR
+            .with_primaries(zenpixels::Primaries::Unknown)
+            .unwrap()
     );
 
     eprintln!("All decode modes successful for {}", path.display());
