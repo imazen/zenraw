@@ -596,7 +596,7 @@ fn auto_develop_output(
     crate::decode::make_output(
         u16_data,
         info,
-        PixelFormat::RGB16_SRGB.with_primaries(config.target.to_color_primaries()),
+        crate::decode::OutputMode::Develop.pixel_format(config.target.to_color_primaries()),
     )
 }
 
@@ -1053,7 +1053,7 @@ fn build_develop_output(
     crate::decode::make_output(
         samples,
         info,
-        PixelFormat::RGB16_SRGB.with_primaries(primaries),
+        crate::decode::OutputMode::Develop.pixel_format(primaries),
     )
 }
 

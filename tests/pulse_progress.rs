@@ -436,7 +436,7 @@ mod adapter {
             h: u32,
             format: zenpixels::PixelFormat,
         ) -> Result<(), zencodec::decode::SinkError> {
-            let row_bytes = w as usize * format.layout.bytes_per_pixel();
+            let row_bytes = w as usize * format.layout().bytes_per_pixel();
             self.stride = (row_bytes + 1).next_multiple_of(4);
             self.storage
                 .resize(self.stride * h as usize / 4, 0xa5a5_a5a5);

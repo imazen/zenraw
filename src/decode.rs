@@ -18,7 +18,8 @@ use whereat::ResultAtExt;
 #[cfg(any(feature = "rawloader", feature = "rawler"))]
 use whereat::at;
 use zenpixels::{
-    ExactDepth, PixelBuf, PixelFormat, Primaries, SampleFacts, SampleType, StorageSample,
+    AlphaMode, ColorSpace, ExactDepth, PixelBuf, PixelFormat, Primaries, SampleFacts, SampleLayout,
+    SampleType, SignalRange, StorageSample, Transfer,
 };
 
 pub use crate::dng_render::OutputPrimaries;
@@ -61,13 +62,21 @@ pub enum OutputMode {
 
 impl OutputMode {
     pub(crate) fn pixel_format(self, target: Primaries) -> PixelFormat {
-        match self {
-            Self::Develop => PixelFormat::RGB16_SRGB.with_primaries(target),
-            Self::Linear | Self::LinearExtended => {
-                PixelFormat::RGBF32_LINEAR.with_primaries(target)
-            }
-            Self::CameraRaw => PixelFormat::RGBF32_LINEAR.with_primaries(Primaries::Unknown),
-        }
+        let (layout, transfer, primaries) = match self {
+            Self::Develop => (SampleLayout::RGB16, Transfer::Srgb, target),
+            Self::Linear | Self::LinearExtended => (SampleLayout::RGBF32, Transfer::Linear, target),
+            Self::CameraRaw => (SampleLayout::RGBF32, Transfer::Linear, Primaries::Unknown),
+        };
+        PixelFormat::new_const(
+            layout,
+            ColorSpace::Rgb {
+                primaries,
+                transfer,
+                range: SignalRange::Full,
+                alpha: AlphaMode::None,
+                white: None,
+            },
+        )
     }
 }
 
@@ -271,7 +280,7 @@ pub(crate) fn make_output<S: StorageSample>(
     let mut pixels = PixelBuf::from_samples(samples, info.width, info.height, format)
         .map_err_at(crate::RawError::Buffer)?;
     let view = pixels.as_view();
-    let grayscale = match pixels.format().layout.sample {
+    let grayscale = match pixels.format().layout().sample() {
         SampleType::U8 => rgb_is_gray(
             view.as_contiguous_typed::<u8>()
                 .map_err_at(crate::RawError::Buffer)?,
@@ -315,7 +324,7 @@ pub(crate) fn make_linear_output(
     let output = make_output(
         samples,
         info,
-        PixelFormat::RGBF32_LINEAR.with_primaries(primaries),
+        crate::decode::OutputMode::Linear.pixel_format(primaries),
     )?;
     pulse.advance(bytes as u64);
     Ok(output)

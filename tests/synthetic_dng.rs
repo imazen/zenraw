@@ -112,7 +112,9 @@ fn probe_matrix_direction_and_extended_linear_highlights() {
         zenraw::decode(&data, &linear_config(OutputMode::CameraRaw, 0.0), None).unwrap();
     assert_eq!(
         camera_raw.pixels.format(),
-        &zenpixels::PixelFormat::RGBF32_LINEAR.with_primaries(zenpixels::Primaries::Unknown)
+        &zenpixels::PixelFormat::RGBF32_LINEAR
+            .with_primaries(zenpixels::Primaries::Unknown)
+            .unwrap()
     );
 
     // Solve camera = [(X + Y) / 2, Y, Z] by substitution once.
