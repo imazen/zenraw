@@ -1,5 +1,7 @@
 # Changelog
 
+[![commits since latest release](https://img.shields.io/github/commits-since/imazen/zenraw/latest?style=flat-square)](https://github.com/imazen/zenraw/releases)
+
 ## [Unreleased]
 
 - Upgrade `archmage` and `magetypes` minimums to `0.9.33` (root and fuzz lockfiles at `0.9.33` while retaining the `zencodec`/`zenpixels` `0.2.17` cohort).
