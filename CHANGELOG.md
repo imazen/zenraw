@@ -48,12 +48,12 @@
   progress/pixel assertions remain unchanged. Both backend progress/admission
   suites and default all-target strict Clippy pass; see
   `benchmarks/optional_pulse_2026-10-29.md`.
-- Accept `Option<&dyn Pulse>` in incremental decoding (`d48fd448`), retaining
+- Accept `Option<&dyn Pulse>` in incremental decoding (`85d8fda3`), retaining
   job controls when None is supplied; migrate the request name to InputRequest.
 
 ### Dependency compatibility
 
-- Admit archmage/magetypes 0.9.31-beta.1 in the current-main tool graph while retaining compatible stable requirements (`1d2c312d`). Strict library lint and all 86 library tests pass.
+- Admit archmage/magetypes 0.9.31-beta.1 in the current-main tool graph while retaining compatible stable requirements (`bcad41a9`). Strict library lint and all 86 library tests pass.
 
 ### Dependency integration
 
@@ -79,7 +79,7 @@
   input-cap EOF lookahead within the memory budget. Resource failures and stops
   are terminal; preflight memory includes compressed input and decoded output.
   Header availability remains separate from whole-file pixel availability
-  (`6f2f9f60`, `a33a47fa`).
+  (`30a04f5b`, `6fac4a85`).
 - Inventory part-cap and invariant failures retain the typed `InventoryError`
   and its shared category (`c1c3292f`), instead of becoming memory-limit strings.
 - Inventory retains the first cancellation reason across nested TIFF, RAF and
@@ -101,7 +101,7 @@
 
 - `decode` and `probe` now take `Option<&dyn how_far::Pulse>` instead of
   `&dyn enough::Stop`. Use `None`, `Some(&pulse)`, or
-  `Some(&how_far::StopOnly::borrowed(&token))` (`1d3dbfaa`).
+  `Some(&how_far::StopOnly::borrowed(&token))` (`96b9d3ab`).
 <!-- Breaking changes that will ship together in the next major (or minor for 0.x) release.
      Add items here as you discover them. Do NOT ship these piecemeal — batch them. -->
 - `RawError`'s variant set was reshaped for the zencodec `ErrorCategory` taxonomy (see the
@@ -208,7 +208,7 @@
   (6×6) `color_pattern`** — every X-Trans Fujifilm it supports (X-Pro1/2,
   X-T1/T2/T10/T20, X-E1/E2/E2S/E3, X-M1, X100S/T/F, X20, X30, X70, XQ1, XQ2) —
   plus one 16-character (2×8) oddball (Canon PowerShot Pro70), against 488
-  ordinary 4-character Bayer entries. (7fed6ee, 298cc96)
+  ordinary 4-character Bayer entries. (91c2c0e, fea7d5d)
 - **`probe` was the one RAW entry point without panic isolation.**
   `decode::decode` and both `rawler_backend` entry points wrap their parse call
   in `std::panic::catch_unwind`; `decode::probe` called `rawloader::decode`
@@ -221,16 +221,16 @@
   `tests/rawler_panic.rs` already records for rawler). Verified live on the
   probe path by injecting a `panic!` inside the guard: with it, the new tests
   return `RawError::Malformed`; without it, they unwind through the caller
-  while the `decode` case keeps passing. (f0c3b32)
+  while the `decode` case keeps passing. (fe45e01)
 - **The rawloader backend reported `SensorLayout::Bayer` for every
   single-channel sensor**, so an X-Trans file was described to callers as
   Bayer. Now derived from the CFA tile: 2×2 → `Bayer`, 6×6 → `XTrans`,
   anything else → `Unknown`. Mutation-verified against the new
-  `sensor_layout_distinguishes_bayer_from_xtrans`. (f0c3b32)
+  `sensor_layout_distinguishes_bayer_from_xtrans`. (fe45e01)
 - **New `tests/synthetic_dng.rs`** builds valid DNGs in-process (little-endian
   TIFF, one IFD, uncompressed 16-bit strip), so panic isolation, output-mode
   ranges, and sensor-layout reporting are all covered with no external corpus
-  and no runtime file-existence skips. (f0c3b32, 298cc96)
+  and no runtime file-existence skips. (fe45e01, fea7d5d)
 - **Pushes to `main` now cancel their superseded CI runs.** `ci.yml` keyed its
   concurrency group on `${{ github.head_ref || github.run_id }}`.
   `github.head_ref` is populated only for `pull_request` events, so on a push it
@@ -258,7 +258,7 @@
   reported the camera `crop_area` / `active_area` size unconditionally, while the decode path's
   `apply_rawler_crop` fell back to the full sensor when that rectangle was empty or extended
   past the sensor — so a DNG with a malformed crop made `probe` and `decode(crop = true,
-  orientation = false)` disagree exactly like the rawloader case fixed in 5eb1dbf. Both now
+  orientation = false)` disagree exactly like the rawloader case fixed in a76d790. Both now
   share one `rawler_cropped_dims` helper (checked arithmetic; an absurd header offset can no
   longer overflow in `apply_rawler_crop`). Unit tests pin the helper and the rawloader
   `cropped_dims`/`apply_crop` pair (D70-shaped 3040→3008 crop, absent crop, three malformed
@@ -275,7 +275,7 @@
   now, so the crate-local `AllocPref` stays private. Also cleared two `_dev`-only lints in
   `benches/kernel_tiers.rs`. No behaviour change.
 - **rawler-only builds compile again** (`--no-default-features --features "std,rawler"`,
-  with or without `ultrahdr`) — issue #10 item 1 (d2b1d473). The Bayer demosaic kernels
+  with or without `ultrahdr`) — issue #10 item 1 (5bbdec52). The Bayer demosaic kernels
   were `#[cfg(feature = "rawloader")]` and the rawler backend called `rawloader::CFA::new`,
   so selecting `rawler` without `rawloader` failed with E0432/E0433. The kernels are now
   generic over a crate-internal CFA lookup (`BayerCfa`, a 2×2 tile) and the rawler backend
@@ -283,13 +283,13 @@
   asserts bit-exact parity between the `rawloader::CFA` and `BayerCfa` lookups for all four
   Bayer patterns and both demosaic methods. The public
   `demosaic::demosaic_to_rgb_f32(.., &rawloader::CFA, ..)` signature is untouched.
-- **Latent panic in the rawler backend removed** (d2b1d473): `rawloader::CFA::new` panics
+- **Latent panic in the rawler backend removed** (5bbdec52): `rawloader::CFA::new` panics
   on any pattern string whose length is not 0/4/16/36/144, and the rawler backend called it
   outside `catch_unwind` for every ≤4-character CFA. Sampling rawler's `color_at` instead
   cannot panic.
 - CI now tests the rawler backend without rawloader (`rawler-only` job) and checks the two
   feature combinations from #10 in the `feature-perms` job; `just check` mirrors them
-  (d2b1d473).
+  (5bbdec52).
 
 ### Changed
 
@@ -318,7 +318,7 @@
   the new `linear_output_is_clamped_to_unit_range` reports `Linear sample 0 =
   -2.6078527`, i.e. deeply negative out-of-gamut components, so an unclamped
   `Linear` needs a deliberate gamut policy rather than a deletion. Flagged for a
-  maintainer decision. (f0c3b32)
+  maintainer decision. (fe45e01)
 - **`CameraRaw` is the mode that is genuinely unclamped above `1.0`** — and the
   docs said the opposite of that too. Found by measurement while pinning the
   above: sensor samples are normalised with `clamp(0.0, 1.0)`, but demosaicing
@@ -330,11 +330,11 @@
   rustdoc; all four are corrected, and the ranges are pinned by
   `linear_output_is_clamped_to_unit_range`,
   `camera_raw_preserves_demosaic_overshoot_above_one` and
-  `exposure_ev_multiplies_after_the_clamp`. (f0c3b32)
+  `exposure_ev_multiplies_after_the_clamp`. (fe45e01)
 
 ### Documentation
 
-- **README docs audit, issue #7 (remaining items after cf551d2).** New "Output modes" table
+- **README docs audit, issue #7 (remaining items after 0766c2c).** New "Output modes" table
   states the pixel format and bytes-per-channel per `OutputMode` (`Develop` = `RGB16_SRGB`
   u16 — there is no 8-bit mode; `Linear` / `CameraRaw` = f32) and how to narrow to u8; the
   "Reading the pixels out" section now says `PixelBuffer` is untyped and that the meaning of
@@ -352,7 +352,7 @@
 - README backend table + note: iPhone ProRAW / 10-bit lossless-JPEG DNGs need the `rawler`
   backend — the default `rawloader` backend panics upstream on `sof.precision 10` (contained
   by zenraw as `RawError::Malformed`, but the file does not decode). Issue #10 item 2
-  (d2b1d473).
+  (5bbdec52).
 
 ### Changed
 
@@ -364,7 +364,7 @@
   (`Image`/`Request`/`Resource`/`Io`/`Internal`/`Stopped` — named `Lifecycle` in the PR #116
   pre-release, `Stopped` in the published 0.1.26). Every variant
   now maps to exactly one category via a new `#[cfg(feature = "zencodec")] impl
-  CategorizedError for RawError` (8c069b6f):
+  CategorizedError for RawError` (443805b3):
   - `Decode(String)` split into `Malformed` (corrupt/invalid bitstream), `UnexpectedEof`
     (truncated input, including the pre-existing `data.len() < 64` guard), and `Io` (temp-file
     I/O, darktable-cli subprocess spawn/wait/timeout).
@@ -566,30 +566,30 @@
 - `apply_color_pipeline()` gained a 4th parameter
 
 ### Added
-- Thread `OutputPrimaries` through color pipelines and `PixelDescriptor` so callers can request sRGB, Display P3, or BT.2020 output from both the rawloader-backed and rawler-backed decode paths (172c238)
-- Probe-vs-decode parity tests verifying `classify`, `is_raw_file`, and `probe` agree with actual decode capability across DNG, NEF, CR2, ARW, ORF, RW2, and RAF (6ddd8d3)
+- Thread `OutputPrimaries` through color pipelines and `PixelDescriptor` so callers can request sRGB, Display P3, or BT.2020 output from both the rawloader-backed and rawler-backed decode paths (33bfaec)
+- Probe-vs-decode parity tests verifying `classify`, `is_raw_file`, and `probe` agree with actual decode capability across DNG, NEF, CR2, ARW, ORF, RW2, and RAF (e89ae94)
 
 ### Changed
-- Use `memchr::memmem` for the DNG header scan and XMP packet marker search; large multi-MB DNG XMP-miss scans drop from ~3 ms to ~65 us on a 5 MB FiveK DNG (c5035b5)
-- Improve test coverage from 74% to 78% across `simd`, `error`, and `zencodec_impl`, and add a rawloader-only CI job so `decode.rs` is exercised without the rawler feature (47d50df)
+- Use `memchr::memmem` for the DNG header scan and XMP packet marker search; large multi-MB DNG XMP-miss scans drop from ~3 ms to ~65 us on a 5 MB FiveK DNG (36f1eea)
+- Improve test coverage from 74% to 78% across `simd`, `error`, and `zencodec_impl`, and add a rawloader-only CI job so `decode.rs` is exercised without the rawler feature (9e6be21)
 
 ### Fixed
-- Detect Olympus ORF `IIRS` magic variant (`0x52 0x53`) alongside the existing `IIRO` so `classify()` and `is_raw_file()` correctly recognize cameras like the C5050Z (45eb9cd)
-- Collapse nested `if` statements to satisfy `clippy::collapsible_if` on Rust 1.94 (c56778a)
+- Detect Olympus ORF `IIRS` magic variant (`0x52 0x53`) alongside the existing `IIRO` so `classify()` and `is_raw_file()` correctly recognize cameras like the C5050Z (fa78093)
+- Collapse nested `if` statements to satisfy `clippy::collapsible_if` on Rust 1.94 (033903a)
 
 ## [0.1.2] - 2026-04-10
 
 ### Added
-- cargo-fuzz infrastructure; harden decode against upstream panics from rawloader/rawler backends (89db3fa)
-- Nightly fuzz workflow (60s on push, 5min nightly) (23f2995)
+- cargo-fuzz infrastructure; harden decode against upstream panics from rawloader/rawler backends (a32ff5a)
+- Nightly fuzz workflow (60s on push, 5min nightly) (302dec2)
 
 ### Changed
-- Collapse duplicate `normalize_uniform` into a `#[magetypes]` generic (21ad6ab)
-- Bump zencodec to 0.1.13 (586405c)
-- Gitignore tooling noise and exclude from published package (dd7d3c0)
-- Commit `fuzz/Cargo.lock` for reproducible fuzz builds (6fcceb4)
-- Gitignore `fuzz/corpus/` (a59c207)
-- `cargo fmt` (b6491e8)
+- Collapse duplicate `normalize_uniform` into a `#[magetypes]` generic (bcc4a05)
+- Bump zencodec to 0.1.13 (3e85002)
+- Gitignore tooling noise and exclude from published package (9dbb39b)
+- Commit `fuzz/Cargo.lock` for reproducible fuzz builds (1945cb3)
+- Gitignore `fuzz/corpus/` (2b74192)
+- `cargo fmt` (2430e96)
 
 ## [0.1.1] - 2026-04-01
 
