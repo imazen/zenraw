@@ -60,7 +60,7 @@ impl Pulse for Observation<'_> {
 
 pub(crate) fn observation<'a>(
     pulse: Option<&'a SharedPulse>,
-    stop: Option<&zencodec::StopToken>,
+    stop: Option<&SharedPulse>,
 ) -> Observation<'a> {
     let pulse = pulse.map_or(&how_far::NoPulse as &dyn Pulse, |p| p);
     match stop {
@@ -85,7 +85,7 @@ mod tests {
         for explicit in [false, true] {
             let pulse = PulseTree::new(Phase::new("job", Total::Unknown), how_far::Unstoppable);
             let shared = pulse.share().unwrap();
-            let stop = explicit.then(|| zencodec::StopToken::new(Timeout));
+            let stop = explicit.then(|| SharedPulse::new(how_far::StopOnly::new(Timeout)));
             let view = observation(Some(&shared), stop.as_ref());
             let owned = view.share().expect("owned policies must stay shareable");
             let mut children = owned
