@@ -21,11 +21,11 @@
 //! each site's own default. The helper signatures therefore take the caller's
 //! preference *and* the site default, and resolve them together.
 //!
-//! The carrier is a **crate-local** enum rather than `zencodec::AllocPreference`
+//! The carrier is a **crate-local** enum rather than `zencodec::resources::AllocPreference`
 //! so the alloc sites compile without the optional `zencodec` feature (the
 //! direct [`decode`](crate::decode) API leaves it
 //! [`CodecDefault`](AllocPref::CodecDefault), so behaviour is unchanged). At the
-//! zencodec decode boundary, [`zencodec::AllocPreference`] is mapped onto this
+//! zencodec decode boundary, [`zencodec::resources::AllocPreference`] is mapped onto this
 //! type (see the `From` impl below, gated on the `zencodec` feature).
 //!
 //! The helpers are generic over the element type `T` because RAW decode buffers
@@ -41,7 +41,7 @@ use crate::error::RawError;
 
 /// Caller preference for allocation fallibility, resolved per call site.
 ///
-/// Mirrors `zencodec::AllocPreference` but is defined crate-locally so the
+/// Mirrors `zencodec::resources::AllocPreference` but is defined crate-locally so the
 /// untrusted-buffer alloc sites can honour it whether or not the optional
 /// `zencodec` feature is enabled. The direct [`decode`](crate::decode) API
 /// leaves it [`CodecDefault`](Self::CodecDefault) (each site keeps its own
@@ -61,11 +61,11 @@ pub(crate) enum AllocPref {
 }
 
 #[cfg(feature = "zencodec")]
-impl From<zencodec::AllocPreference> for AllocPref {
-    fn from(p: zencodec::AllocPreference) -> Self {
+impl From<zencodec::resources::AllocPreference> for AllocPref {
+    fn from(p: zencodec::resources::AllocPreference) -> Self {
         match p {
-            zencodec::AllocPreference::Fallible => AllocPref::Fallible,
-            zencodec::AllocPreference::Infallible => AllocPref::Infallible,
+            zencodec::resources::AllocPreference::Fallible => AllocPref::Fallible,
+            zencodec::resources::AllocPreference::Infallible => AllocPref::Infallible,
             // `CodecDefault` and any future `#[non_exhaustive]` variant keep the
             // per-site defaults.
             _ => AllocPref::CodecDefault,
@@ -292,15 +292,15 @@ mod tests {
     #[test]
     fn from_zencodec_alloc_preference_maps_all_modes() {
         assert_eq!(
-            AllocPref::from(zencodec::AllocPreference::CodecDefault),
+            AllocPref::from(zencodec::resources::AllocPreference::CodecDefault),
             AllocPref::CodecDefault
         );
         assert_eq!(
-            AllocPref::from(zencodec::AllocPreference::Fallible),
+            AllocPref::from(zencodec::resources::AllocPreference::Fallible),
             AllocPref::Fallible
         );
         assert_eq!(
-            AllocPref::from(zencodec::AllocPreference::Infallible),
+            AllocPref::from(zencodec::resources::AllocPreference::Infallible),
             AllocPref::Infallible
         );
     }

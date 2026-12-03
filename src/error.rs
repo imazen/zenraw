@@ -107,7 +107,7 @@ pub enum RawError {
 
     /// Pixel buffer construction failed. Every call site in this crate
     /// builds both the byte buffer and the dimensions passed to
-    /// [`zenpixels::PixelBuffer::from_vec`] itself (never directly from
+    /// [`zenpixels::PixelBuf::from_samples`] itself (never directly from
     /// caller-supplied geometry), so
     /// [`AllocationFailed`](zenpixels::BufferError::AllocationFailed) is
     /// genuine memory exhaustion — every other variant reflects a
@@ -119,9 +119,9 @@ pub enum RawError {
 
 /// Which resource ceiling a [`RawError::LimitExceeded`] refers to.
 ///
-/// A crate-local mirror of the subset of `zencodec::LimitKind` that RAW/DNG
+/// A crate-local mirror of the subset of `zencodec::errors::LimitKind` that RAW/DNG
 /// decode can trip, so this compiles without the optional `zencodec`
-/// feature. Maps 1:1 onto `zencodec::LimitKind` in the `CategorizedError`
+/// feature. Maps 1:1 onto `zencodec::errors::LimitKind` in the `CategorizedError`
 /// impl below.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -153,36 +153,36 @@ impl core::fmt::Display for RawLimitKind {
 
 #[cfg(feature = "zencodec")]
 impl RawLimitKind {
-    /// Convert to the corresponding `zencodec::LimitKind`. Total: every
+    /// Convert to the corresponding `zencodec::errors::LimitKind`. Total: every
     /// variant here has an exact counterpart, since this is a strict subset
     /// mirror (not the reverse direction — see [`from_zencodec`](Self::from_zencodec)).
-    pub(crate) fn to_zencodec(self) -> zencodec::LimitKind {
+    pub(crate) fn to_zencodec(self) -> zencodec::errors::LimitKind {
         match self {
-            Self::Width => zencodec::LimitKind::Width,
-            Self::Height => zencodec::LimitKind::Height,
-            Self::Pixels => zencodec::LimitKind::Pixels,
-            Self::Memory => zencodec::LimitKind::Memory,
-            Self::InputSize => zencodec::LimitKind::InputSize,
+            Self::Width => zencodec::errors::LimitKind::Width,
+            Self::Height => zencodec::errors::LimitKind::Height,
+            Self::Pixels => zencodec::errors::LimitKind::Pixels,
+            Self::Memory => zencodec::errors::LimitKind::Memory,
+            Self::InputSize => zencodec::errors::LimitKind::InputSize,
         }
     }
 
-    /// Convert from a `zencodec::LimitKind` — used at the
+    /// Convert from a `zencodec::errors::LimitKind` — used at the
     /// `zencodec::ResourceLimits::check_*` boundary (`zencodec_impl.rs`) to
     /// preserve the checked kind instead of collapsing it to a string.
-    /// Lossy in one direction only: `zencodec::LimitKind` is
+    /// Lossy in one direction only: `zencodec::errors::LimitKind` is
     /// `#[non_exhaustive]` and carries more variants (`Frames`, `Duration`,
     /// `OutputSize`, `TotalPixels`, `Scans`, `DecompressionRatio`) than RAW
     /// decode's `check_input_size` / `check_dimensions` / `check_memory`
     /// calls ever produce — those fall back to `Memory` (the closest
     /// resource-pressure analogue) rather than failing to compile on a
     /// future library addition.
-    pub(crate) fn from_zencodec(k: zencodec::LimitKind) -> Self {
+    pub(crate) fn from_zencodec(k: zencodec::errors::LimitKind) -> Self {
         match k {
-            zencodec::LimitKind::Width => Self::Width,
-            zencodec::LimitKind::Height => Self::Height,
-            zencodec::LimitKind::Pixels => Self::Pixels,
-            zencodec::LimitKind::Memory => Self::Memory,
-            zencodec::LimitKind::InputSize => Self::InputSize,
+            zencodec::errors::LimitKind::Width => Self::Width,
+            zencodec::errors::LimitKind::Height => Self::Height,
+            zencodec::errors::LimitKind::Pixels => Self::Pixels,
+            zencodec::errors::LimitKind::Memory => Self::Memory,
+            zencodec::errors::LimitKind::InputSize => Self::InputSize,
             _ => Self::Memory,
         }
     }
@@ -243,9 +243,9 @@ pub type Result<T> = core::result::Result<T, whereat::At<RawError>>;
 /// `RawDecoder`) keep `type Error = At<RawError>` — the concrete native
 /// error, unchanged by this migration — so this bridge is for a *consumer*
 /// that wants the shared, codec-agnostic envelope instead: `.start_at()`
-/// begins the location trace; [`CodecError::of`] then reads the
-/// [`category`](zencodec::CategorizedError::category) *and* the
-/// [`codec_name`](zencodec::CategorizedError::codec_name) from the value,
+/// begins the location trace; [`CodecError::of`](zencodec::CodecError::of) then reads the
+/// [`category`](zencodec::errors::CategorizedError::category) *and* the
+/// [`codec_name`](zencodec::errors::CategorizedError::codec_name) from the value,
 /// keeping the trace on the outside.
 ///
 /// Already-located `At<RawError>` values convert via `.map_err(CodecError::of)`
@@ -266,13 +266,13 @@ impl From<RawError> for whereat::At<zencodec::CodecError> {
 // retry policy, logging — without matching this enum directly. `zencodec`
 // is optional in this crate, so the impl is gated on the feature.
 #[cfg(feature = "zencodec")]
-impl zencodec::CategorizedError for RawError {
+impl zencodec::errors::CategorizedError for RawError {
     fn codec_name(&self) -> Option<&'static str> {
         Some("zenraw")
     }
 
     fn category(&self) -> zencodec::ErrorCategory {
-        use zencodec::{
+        use zencodec::errors::{
             ImageError, InternalKind, RequestError, ResourceError, UnsupportedImageKind,
         };
 
@@ -290,10 +290,10 @@ impl zencodec::CategorizedError for RawError {
             // Caller-request-origin faults.
             RawError::UnsupportedOperation(op) => op.category(),
             RawError::InvalidParameters(_) => {
-                RequestError::Invalid(zencodec::InvalidKind::Parameters).into()
+                RequestError::Invalid(zencodec::errors::InvalidKind::Parameters).into()
             }
             RawError::InvalidBuffer(_) => {
-                RequestError::Invalid(zencodec::InvalidKind::Buffer).into()
+                RequestError::Invalid(zencodec::errors::InvalidKind::Buffer).into()
             }
 
             // Resource-origin faults.
@@ -301,7 +301,7 @@ impl zencodec::CategorizedError for RawError {
             RawError::OutOfMemory(_) => ResourceError::OutOfMemory.into(),
 
             // I/O.
-            RawError::Io(_) => zencodec::ErrorCategory::Io(zencodec::CodecIoKind::opaque()),
+            RawError::Io(_) => zencodec::ErrorCategory::Io(zencodec::errors::CodecIoKind::opaque()),
 
             // Unclassified external-dependency fault.
             RawError::Dependency(_) => InternalKind::Dependency.into(),
@@ -377,10 +377,10 @@ mod tests {
     #[cfg(feature = "zencodec")]
     mod categorized {
         use super::*;
-        use zencodec::{
-            CategorizedError, ErrorCategory as C, ImageError as Img, InternalKind as Int,
-            InvalidKind, LimitKind as L, RequestError as Req, ResourceError as Res,
-            UnsupportedImageKind as UImg,
+        use zencodec::ErrorCategory as C;
+        use zencodec::errors::{
+            CategorizedError, ImageError as Img, InternalKind as Int, InvalidKind, LimitKind as L,
+            RequestError as Req, ResourceError as Res, UnsupportedImageKind as UImg,
         };
 
         #[test]
@@ -466,7 +466,7 @@ mod tests {
         fn io_category_is_opaque() {
             assert_eq!(
                 RawError::Io("x".into()).category(),
-                C::Io(zencodec::CodecIoKind::opaque())
+                C::Io(zencodec::errors::CodecIoKind::opaque())
             );
         }
 

@@ -1,6 +1,6 @@
 //! Benchmarks for zenraw decode pipeline.
 //!
-//! Requires raw sample files in `/mnt/v/input/raw-samples/`.
+//! Set `ZENRAW_RAW_SAMPLES_DIR` to benchmark a local RAW sample corpus.
 //! Run: `cargo bench --features rawler`
 
 use std::fs;
@@ -17,11 +17,21 @@ struct Sample {
     file: &'static str,
 }
 
+#[cfg(feature = "rawler")]
+const DNG_SAMPLE: Sample = Sample {
+    name: "DNG/iPhone12",
+    file: "iphone12pro.dng",
+};
+
+// rawloader cannot decode the lossless JPEG predictor used by this ProRAW.
+#[cfg(not(feature = "rawler"))]
+const DNG_SAMPLE: Sample = Sample {
+    name: "DNG/FiveK-NikonD70",
+    file: "a0001-jmac_DSC1459.dng",
+};
+
 const SAMPLES: &[Sample] = &[
-    Sample {
-        name: "DNG/iPhone12",
-        file: "iphone12pro.dng",
-    },
+    DNG_SAMPLE,
     Sample {
         name: "CR2/Canon350D",
         file: "canon_350d.cr2",
@@ -45,6 +55,13 @@ const SAMPLES: &[Sample] = &[
 ];
 
 fn load_sample(name: &str) -> Option<Vec<u8>> {
+    if let Some(directory) = std::env::var_os("ZENRAW_RAW_SAMPLES_DIR") {
+        let path = Path::new(&directory).join(name);
+        return Some(fs::read(&path).unwrap_or_else(|error| {
+            panic!("could not read RAW fixture {}: {error}", path.display())
+        }));
+    }
+
     let path = Path::new(SAMPLES_DIR).join(name);
     fs::read(&path).ok()
 }
@@ -77,14 +94,14 @@ fn bench_decode_gamma(c: &mut Criterion) {
     let config = RawDecodeConfig::default(); // Develop mode (default) applies gamma
 
     // Just use the DNG — it's a good representative
-    let Some(data) = load_sample("iphone12pro.dng") else {
-        eprintln!("skipping gamma bench: iphone12pro.dng not found");
+    let Some(data) = load_sample(DNG_SAMPLE.file) else {
+        eprintln!("skipping gamma bench: {} not found", DNG_SAMPLE.file);
         return;
     };
 
     group.throughput(Throughput::Bytes(data.len() as u64));
     group.bench_with_input(
-        BenchmarkId::new("gamma", "DNG/iPhone12"),
+        BenchmarkId::new("gamma", DNG_SAMPLE.name),
         &data,
         |b, data| {
             b.iter(|| zenraw::decode(data, &config, None).unwrap());
