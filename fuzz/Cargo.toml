@@ -37,8 +37,7 @@ doc = false
 inventory = ["zenraw/inventory", "dep:zencodec"]
 
 [dependencies.zencodec]
-git = "https://github.com/imazen/zencodec"
-rev = "5d4f6c473404c09c95f404543f8a16a1e3cb8477"
+version = ">=0.2.0, <0.3.0"
 optional = true
 
 [[bin]]
@@ -48,9 +47,6 @@ doc = false
 required-features = ["inventory"]
 
 [patch.crates-io]
-zenpixels = { git = "https://github.com/imazen/zenpixels", rev = "07a9efb91a3e2d1a693db1b0d057377efcd35966" }
-zenpixels-convert = { git = "https://github.com/imazen/zenpixels", rev = "07a9efb91a3e2d1a693db1b0d057377efcd35966" }
-garb = { git = "https://github.com/imazen/garb", rev = "457ff8b9153e9d675a39dc098052b2ffeb6206fa" }
-linear-srgb = { git = "https://github.com/imazen/linear-srgb", rev = "ae83f19426737635fee3dd16f228681019f52585" }
-zencodec = { git = "https://github.com/imazen/zencodec", rev = "c52b17d196474bdb44821079d0487468e8b5979b" }
-zenmeta = { git = "https://github.com/imazen/zencodec", rev = "c52b17d196474bdb44821079d0487468e8b5979b" }
+zenpixels = { git = "https://github.com/imazen/zenpixels", rev = "08f3753ff9a776c84a38269a6b750316946c6d14" }
+zencodec = { git = "https://github.com/imazen/zencodec", rev = "41b7999542b8f3cbb34e0230139ae4c59e237e0c" }
+zenmeta = { git = "https://github.com/imazen/zencodec", rev = "41b7999542b8f3cbb34e0230139ae4c59e237e0c" }

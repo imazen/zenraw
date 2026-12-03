@@ -1,6 +1,6 @@
 //! Benchmarks for zenraw decode pipeline.
 //!
-//! Requires raw sample files in `/mnt/v/input/raw-samples/`.
+//! Set `ZENRAW_RAW_SAMPLES_DIR` to benchmark a local RAW sample corpus.
 //! Run: `cargo bench --features rawler`
 
 use std::fs;
@@ -45,6 +45,13 @@ const SAMPLES: &[Sample] = &[
 ];
 
 fn load_sample(name: &str) -> Option<Vec<u8>> {
+    if let Some(directory) = std::env::var_os("ZENRAW_RAW_SAMPLES_DIR") {
+        let path = Path::new(&directory).join(name);
+        return Some(fs::read(&path).unwrap_or_else(|error| {
+            panic!("could not read RAW fixture {}: {error}", path.display())
+        }));
+    }
+
     let path = Path::new(SAMPLES_DIR).join(name);
     fs::read(&path).ok()
 }

@@ -446,7 +446,7 @@ mod adapter {
         fn provide_next_buffer(
             &mut self,
             strip: zencodec::decode::RowStrip,
-            format: zenpixels::PixelFormat,
+            format: &zenpixels::PixelFormat,
         ) -> Result<zenpixels::PixelViewMut<'_>, zencodec::decode::SinkError> {
             let bytes = bytemuck::cast_slice_mut::<u32, u8>(&mut self.storage);
             zenpixels::PixelViewMut::new_with_format_cow(
@@ -454,7 +454,7 @@ mod adapter {
                 strip.width,
                 strip.height,
                 self.stride,
-                zenpixels::FormatCow::from_owned(format),
+                zenpixels::FormatCow::from_owned(format.clone()),
             )
             .map_err(|e| e.to_string().into())
         }
@@ -467,7 +467,7 @@ mod adapter {
             &mut self,
             meta: zencodec::decode::BatchMeta,
             size: zencodec::decode::StripDimensions,
-            format: zenpixels::PixelFormat,
+            format: &zenpixels::PixelFormat,
             metadata: &zencodec::decode::RowMetadata,
         ) -> Result<zenpixels::PixelViewMut<'_>, zencodec::decode::SinkError> {
             assert!(meta.is_final && size.height <= self.max_buffer_rows().get());
@@ -547,7 +547,7 @@ mod adapter {
                         (expected.width(), expected.height())
                     );
                     assert_eq!(actual.format(), expected.format());
-                    assert_eq!(actual.facts(), expected.facts());
+                    assert_eq!(actual.attached_claims(), expected.attached_claims());
                     assert_eq!(
                         actual.to_contiguous_bytes().unwrap(),
                         expected.to_contiguous_bytes().unwrap()
@@ -709,7 +709,7 @@ mod adapter {
             fn provide_next_buffer(
                 &mut self,
                 _: RowStrip,
-                _: PixelFormat,
+                _: &PixelFormat,
             ) -> Result<PixelViewMut<'_>, SinkError> {
                 panic!("cancelled session requested output storage")
             }

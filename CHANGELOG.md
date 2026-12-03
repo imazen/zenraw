@@ -13,8 +13,8 @@
 
 ### QUEUED BREAKING CHANGES
 
-- Native decode returns zenpixels 0.5 `PixelBuf` with `ImageSpec` and
-  `SampleFacts`. Read typed samples through `pixels.as_view()`. The optional
+- Native decode returns zenpixels 0.5 `PixelBuf` with `PixelFormat` and
+  `SampleClaims`. Read typed samples through `pixels.as_view()`. The optional
   zencodec adapter shares the 0.5 types and adopts the native buffer directly.
 - The `ultrahdr` feature remains a compatibility flag. Apple gain-map metadata
   extraction is available through `apple`.

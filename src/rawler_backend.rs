@@ -13,7 +13,7 @@ use rawler::decoders::RawDecodeParams;
 use rawler::rawimage::RawPhotometricInterpretation;
 use rawler::rawsource::RawSource;
 use whereat::at;
-use zenpixels::{PixelFormat, Primaries};
+use zenpixels::Primaries;
 
 use rawler::imgop::xyz::Illuminant;
 

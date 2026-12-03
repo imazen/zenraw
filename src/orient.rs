@@ -372,7 +372,7 @@ fn remap_pixels(
     }
     pace.finish()
         .map_err(|e| whereat::at!(crate::RawError::from(e)))?;
-    out.assume_facts(src.facts());
+    out.assume_claims(src.attached_claims());
     let out = out.with_hdr(src.hdr());
     Ok(match src.origin() {
         Some(origin) => out.with_origin(origin.clone()),

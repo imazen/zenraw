@@ -8,14 +8,13 @@ extern crate std;
 use alloc::borrow::Cow;
 
 use whereat::{At, at};
-use zencodec::Unsupported;
+use zencodec::advanced::ImageFormatDefinition;
 use zencodec::decode::{
     BatchMeta, Decode, DecodeCapabilities, DecodeOutput, DecodeRowSink, Event, IncrementalDecode,
-    Input, InputRequest, OutputInfo, Progress, SinkError, StepError,
+    Input, InputRequest, OutputInfo, Progress, SinkError, StepError, Unsupported,
 };
 use zencodec::{
-    ImageFormat, ImageFormatDefinition, ImageInfo, ImageSequence, Orientation, OrientationHint,
-    ResourceLimits,
+    ImageFormat, ImageInfo, ImageSequence, Orientation, OrientationHint, ResourceLimits,
 };
 use zenpixels::PixelFormat;
 
@@ -412,7 +411,7 @@ impl<'a> zencodec::decode::DecodeJob<'a> for RawDecodeJob {
         self.limits
             .check_input_size(data.len() as u64)
             .map_err(|e| {
-                use zencodec::CategorizedError;
+                use zencodec::errors::CategorizedError;
                 at!(zencodec::CodecError::from_parts(
                     Some("zenraw"),
                     e.category(),
@@ -425,7 +424,7 @@ impl<'a> zencodec::decode::DecodeJob<'a> for RawDecodeJob {
                 Err(zencodec::CodecError::of(at!(RawError::from(reason))))
             }
             Err(crate::inventory::Failed::Parts(e)) => {
-                use zencodec::CategorizedError;
+                use zencodec::errors::CategorizedError;
                 Err(at!(zencodec::CodecError::from_parts(
                     Some("zenraw"),
                     e.category(),
@@ -544,6 +543,10 @@ impl<'a> zencodec::decode::DecodeJob<'a> for RawDecodeJob {
         })
     }
 
+    fn wrap_sink_error(error: SinkError) -> Self::Error {
+        at!(RawError::Io(error.to_string()))
+    }
+
     fn push_decoder(
         self,
         data: Cow<'a, [u8]>,
@@ -555,11 +558,11 @@ impl<'a> zencodec::decode::DecodeJob<'a> for RawDecodeJob {
         let (w, h) = (pixels.width(), pixels.height());
         let format = pixels.format().clone();
 
-        let wrap = |e: SinkError| at!(RawError::Io(e.to_string()));
-        sink.begin(w, h, format.clone()).map_err(wrap)?;
-        zencodec::helpers::copy_rows_to_sink(sink, BatchMeta::final_rows(0), &pixels)
-            .map_err(wrap)?;
-        sink.finish().map_err(wrap)?;
+        sink.begin(w, h, format.clone())
+            .map_err(Self::wrap_sink_error)?;
+        sink.push_rows(BatchMeta::final_rows(0), pixels)
+            .map_err(Self::wrap_sink_error)?;
+        sink.finish().map_err(Self::wrap_sink_error)?;
 
         Ok(OutputInfo::full_decode(w, h, format).with_orientation_applied(applied))
     }
@@ -797,6 +800,10 @@ impl IncrementalDecode for RawIncremental {
             self.need = [InputRequest::at_least(0, wanted as usize)];
         }
         Ok(progress)
+    }
+
+    fn streams_before_eof(&self) -> Option<bool> {
+        Some(false)
     }
 
     fn requested(&self) -> &[InputRequest] {
@@ -1081,7 +1088,7 @@ mod orientation_tests {
     #[test]
     fn correct_keeps_source_origin_and_extended_samples() {
         use zencodec::decode::RowMetadata;
-        use zenpixels::{Cicp, ColorOrigin, FloatFacts, Primaries, SampleFacts};
+        use zenpixels::{Cicp, ColorOrigin, FloatClaims, Primaries, SampleClaims};
 
         let origin = ColorOrigin::from_cicp(Cicp::new(9, 13, 0, true));
         let format = crate::decode::OutputMode::Linear.pixel_format(Primaries::DisplayP3);
@@ -1089,8 +1096,8 @@ mod orientation_tests {
         let mut buf = PixelBuf::from_typed(samples, 1, 2, format.clone())
             .unwrap()
             .with_origin(origin.clone());
-        let facts = SampleFacts::from_float(FloatFacts::FINITE);
-        buf.assume_facts(facts);
+        let facts = SampleClaims::from_float(FloatClaims::FINITE);
+        buf.assume_claims(facts);
         let view = buf.as_view();
         assert_eq!(view.origin(), Some(&origin));
         let converted = zenpixels_convert::apply_orientation(&view, Orientation::Rotate90).unwrap();
@@ -1103,7 +1110,7 @@ mod orientation_tests {
         assert_eq!(corrected.info().orientation, Orientation::Identity);
         assert_eq!(pixels.format(), &format);
         assert_eq!(pixels.origin(), Some(&origin));
-        assert_eq!(pixels.facts(), facts);
+        assert_eq!(pixels.attached_claims(), facts);
         assert_eq!(
             pixels.row_as::<f32>(0).unwrap(),
             &[4.0, 0.5, 0.25, 2.0, -0.25, 0.5]
@@ -1111,7 +1118,7 @@ mod orientation_tests {
         let converted = converted.as_view();
         assert_eq!(converted.format(), pixels.format());
         assert_eq!(converted.origin(), pixels.origin());
-        assert_eq!(converted.facts(), pixels.facts());
+        assert_eq!(converted.attached_claims(), pixels.attached_claims());
         assert_eq!(converted.row(0), pixels.row(0));
 
         let row_ptr = pixels.row(0).as_ptr();
@@ -1120,7 +1127,7 @@ mod orientation_tests {
         assert_eq!(twice.info().orientation, Orientation::Identity);
         let metadata = RowMetadata::from_view(&twice.pixels());
         assert_eq!(metadata.origin, Some(origin));
-        assert_eq!(metadata.facts, facts);
+        assert_eq!(metadata.claims, facts);
     }
 
     #[test]

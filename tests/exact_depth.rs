@@ -53,7 +53,7 @@ fn developed_grid_is_measured_and_float_modes_carry_no_integer_statement() {
         let config = RawDecodeConfig::new().with_output(mode).with_crop(false);
         let native = zenraw::decode(&data, &config, None).unwrap();
         assert_eq!(native.info.bit_depth, Some(10));
-        let facts = native.pixels.facts();
+        let facts = native.pixels.attached_claims();
         if mode == OutputMode::Develop {
             let exact = facts.depth.expect("measured integer depth");
             assert_eq!(
@@ -89,13 +89,13 @@ fn developed_grid_is_measured_and_float_modes_carry_no_integer_statement() {
                 .decode()
                 .unwrap();
             let pixels = decoded.pixels();
-            if let Some(depth) = pixels.facts().depth {
+            if let Some(depth) = pixels.attached_claims().depth {
                 assert!(depth.holds_for(&pixels).unwrap());
             }
             assert_eq!(decoded.info().source_color.bit_depth, Some(10));
             assert_eq!(
-                pixels.facts(),
-                native.pixels.facts(),
+                pixels.attached_claims(),
+                native.pixels.attached_claims(),
                 "orientation retains sample evidence"
             );
             assert_eq!(pixels.format(), native.pixels.format());

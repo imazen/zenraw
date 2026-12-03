@@ -112,7 +112,7 @@ Key facts about the layout and value range (verified against the decode path):
   It omits white balance, the color matrix, and exposure compensation.
 - **`OutputMode::Develop` (the default)** is display-ready **u16 sRGB**: read it
   with `view.as_contiguous_typed::<u16>()?` for three samples per pixel in
-  `[0, 65535]`. `pixels.facts().depth` describes the delivered integer grid,
+  `[0, 65535]`. `pixels.attached_claims().depth` describes the delivered integer grid,
   and `info.bit_depth` describes the sensor.
 - **Don't re-apply gamma.** `Develop` output is already sRGB-encoded. The two
   public helpers in `zenraw::color` split the job in two: `apply_srgb_gamma`

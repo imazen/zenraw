@@ -18,8 +18,8 @@ use whereat::ResultAtExt;
 #[cfg(any(feature = "rawloader", feature = "rawler"))]
 use whereat::at;
 use zenpixels::{
-    AlphaMode, ColorSpace, ExactDepth, PixelBuf, PixelFormat, Primaries, SampleFacts, SampleLayout,
-    SampleType, SignalRange, StorageSample, Transfer,
+    AlphaMode, ColorSpace, ExactDepth, PixelBuf, PixelFormat, Primaries, SampleClaims,
+    SampleLayout, SampleType, SignalRange, StorageSample, Transfer,
 };
 
 pub use crate::dng_render::OutputPrimaries;
@@ -74,7 +74,7 @@ impl OutputMode {
                 transfer,
                 range: SignalRange::Full,
                 alpha: AlphaMode::None,
-                white: None,
+                diffuse_white: None,
             },
         )
     }
@@ -293,8 +293,8 @@ pub(crate) fn make_output<S: StorageSample>(
     };
     let depth = ExactDepth::measure(&view)
         .map_err(|error| whereat::at!(crate::RawError::InvalidBuffer(error.to_string())))?;
-    pixels.assume_facts(
-        SampleFacts::from_depth(depth)
+    pixels.assume_claims(
+        SampleClaims::from_depth(depth)
             .with_all_opaque(true)
             .with_all_grayscale(grayscale)
             .with_binary_alpha(true),

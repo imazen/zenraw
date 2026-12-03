@@ -14,6 +14,19 @@ use zenraw::{OutputMode, OutputPrimaries, RawDecodeConfig};
 // ── Helpers ─────────────────────────────────────────────────────────────
 
 fn find_raw_file() -> Option<Vec<u8>> {
+    if let Some(directory) = std::env::var_os("ZENRAW_RAW_SAMPLES_DIR") {
+        let sample = std::path::PathBuf::from(directory).join("nikon_d40.nef");
+        let data = std::fs::read(&sample).unwrap_or_else(|error| {
+            panic!("could not read RAW fixture {}: {error}", sample.display())
+        });
+        assert!(
+            zenraw::is_raw_file(&data),
+            "{} is not a RAW file",
+            sample.display()
+        );
+        return Some(data);
+    }
+
     let dirs = ["/mnt/v/input/raw-samples/", "/mnt/v/input/fivek/dng/"];
     for dir in &dirs {
         let Ok(entries) = std::fs::read_dir(dir) else {
@@ -375,7 +388,7 @@ fn estimate_decode_resources_scales_and_is_serial() {
 /// `find_raw_file()` directories are the caller-visible gate).
 #[test]
 fn fallible_alloc_decode_matches_default() {
-    use zencodec::AllocPreference;
+    use zencodec::resources::AllocPreference;
 
     let Some(data) = find_raw_file() else {
         eprintln!("Skipping: no RAW files found");
