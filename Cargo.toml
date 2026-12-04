@@ -20,7 +20,7 @@ include = [
 
 [dependencies]
 rawloader = { version = "0.37.1", optional = true }
-rawler = { version = "0.7.2", optional = true }
+rawler = { version = "0.8.0", optional = true }
 thiserror = { version = "2.0.21", default-features = false }
 whereat = { version = "0.1.5", default-features = false }
 enough = { version = "0.4.5", default-features = false }
