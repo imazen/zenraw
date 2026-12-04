@@ -42,7 +42,7 @@ zenutils-fuzz = "0.1.0"
 zensim = { version = "0.2.4"}
 bytemuck = "1.25.2"
 image = { version = "0.25.10", default-features = false, features = ["png"] }
-zenbench = { version = "0.1.11", features = ["criterion-compat"] }
+zenbench = { version = "0.1.12", features = ["criterion-compat"] }
 # Decoder-only inventory conformance checks preserve the native error type.
 zencodec-testkit = ">=0.2.0, <0.3.0"
 zenpixels-convert = { version = ">=0.5.0, <0.6.0", default-features = false }
