@@ -449,12 +449,12 @@ mod adapter {
             format: &zenpixels::PixelFormat,
         ) -> Result<zenpixels::PixelViewMut<'_>, zencodec::decode::SinkError> {
             let bytes = bytemuck::cast_slice_mut::<u32, u8>(&mut self.storage);
-            zenpixels::PixelViewMut::new_with_format_cow(
+            zenpixels::PixelViewMut::new(
                 &mut bytes[strip.y as usize * self.stride..],
                 strip.width,
                 strip.height,
                 self.stride,
-                zenpixels::FormatCow::from_owned(format.clone()),
+                format.clone(),
             )
             .map_err(|e| e.to_string().into())
         }

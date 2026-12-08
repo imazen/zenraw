@@ -90,12 +90,12 @@ mod incremental_admission {
             format: &PixelFormat,
         ) -> Result<PixelViewMut<'_>, SinkError> {
             let bytes = bytemuck::cast_slice_mut(&mut self.storage);
-            PixelViewMut::new_with_format_cow(
+            PixelViewMut::new(
                 &mut bytes[strip.y as usize * self.stride..],
                 strip.width,
                 strip.height,
                 self.stride,
-                zenpixels::FormatCow::from_owned(format.clone()),
+                format.clone(),
             )
             .map_err(|e| e.to_string().into())
         }
