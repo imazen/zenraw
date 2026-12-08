@@ -47,6 +47,6 @@ doc = false
 required-features = ["inventory"]
 
 [patch.crates-io]
-zenpixels = { git = "https://github.com/imazen/zenpixels", rev = "d60e1abe71d6dbdab84b7872efc3214544797220" }
-zencodec = { git = "https://github.com/imazen/zencodec", rev = "ee51c5c1ee44f2aae41a028a19b66c11ccba872a" }
-zenmeta = { git = "https://github.com/imazen/zencodec", rev = "ee51c5c1ee44f2aae41a028a19b66c11ccba872a" }
+zenpixels = { git = "https://github.com/imazen/zenpixels", rev = "52d4042aa341d08cd59bdefe504f350493092282" }
+zencodec = { git = "https://github.com/imazen/zencodec", rev = "0d2cdd1e2f222749215a0435166d3d2ee1125cb1" }
+zenmeta = { git = "https://github.com/imazen/zencodec", rev = "0d2cdd1e2f222749215a0435166d3d2ee1125cb1" }
