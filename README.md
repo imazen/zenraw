@@ -15,19 +15,16 @@
   </picture>
 </a>
 
-Camera RAW and DNG decoder in pure Rust (`#![forbid(unsafe_code)]`).
-Display-ready sRGB output by default (`OutputMode::Develop`, u16); scene-referred
-linear f32 is opt-in (`OutputMode::Linear` and `OutputMode::LinearExtended`). Three swappable backends trade camera
-coverage against dependency weight.
+Camera RAW and DNG image decoder in pure Rust with three swappable backends. Produces display-ready 16-bit sRGB images by default, with optional scene-referred linear floating-point and raw camera sensor output.
 
 ## Quick start
 
 ```toml
 [dependencies]
-zenraw = "0.2.0"
+zenraw = "0.3.0"
 # Helper crates the zenraw API hands you types from — add the ones you touch:
 how-far = "0.1.0"   # optional: progress and cancellation via `Pulse`
-zenpixels = "0.5"    # `PixelBuf` (what `output.pixels` is)
+zenpixels = "0.6"    # `PixelBuf` (what `output.pixels` is)
 ```
 
 ```rust
@@ -72,7 +69,7 @@ wrote (RGB U8 for its sRGB profile, linear RGB F32 otherwise).
 
 ## Reading the pixels out
 
-[`PixelBuf`](https://docs.rs/zenpixels/0.5/zenpixels/struct.PixelBuf.html) owns
+[`PixelBuf`](https://docs.rs/zenpixels/0.6/zenpixels/struct.PixelBuf.html) owns
 the samples. Its `format()` returns the `PixelFormat` with the sample layout and
 color space. `as_view()` borrows the samples and supports direct typed access.
 Choose the Rust sample type that matches your requested output mode.

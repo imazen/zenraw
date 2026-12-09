@@ -69,13 +69,13 @@ impl OutputMode {
         };
         PixelFormat::new_const(
             layout,
-            ColorSpace::Rgb {
+            ColorSpace::rgb(
                 primaries,
                 transfer,
-                range: SignalRange::Full,
-                alpha: AlphaMode::None,
-                diffuse_white: None,
-            },
+                SignalRange::Full,
+                AlphaMode::None,
+                None,
+            ),
         )
     }
 }

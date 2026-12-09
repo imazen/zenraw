@@ -4,6 +4,9 @@
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-09
+
+- Adopt published crates.io `zenpixels 0.6`, `zenpixels-convert 0.6.1`, `zencodec 0.2`, `zenmeta 0.1`, `linear-srgb 0.7.1`, `whereat 0.1.5`, `how-far 0.1.0`, and `enough 0.4.5`, dropping all `[patch.crates-io]` git pins.
 - Upgrade `archmage` and `magetypes` minimums to `0.9.33`.
 
 - Bump dependency minimums (`enough`, `bytemuck`, `thiserror`, `zenbench`, `zenutils-apidoc`), refresh fuzz/apidoc lockfiles, and set `--security-opt seccomp=unconfined` on CI `i686` cross containers.
@@ -13,9 +16,9 @@
 
 ### QUEUED BREAKING CHANGES
 
-- Native decode returns zenpixels 0.5 `PixelBuf` with `PixelFormat` and
+- Native decode returns `zenpixels` 0.6 `PixelBuf` with `PixelFormat` and
   `SampleClaims`. Read typed samples through `pixels.as_view()`. The optional
-  zencodec adapter shares the 0.5 types and adopts the native buffer directly.
+  zencodec adapter shares the 0.6 / 0.2 types and adopts the native buffer directly.
 - The `ultrahdr` feature remains a compatibility flag. Apple gain-map metadata
   extraction is available through `apple`.
 
