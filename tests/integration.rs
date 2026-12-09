@@ -294,7 +294,7 @@ fn decode_real_raw_file() {
     let output_bt2020 = zenraw::decode(&data, &config_bt2020, None).expect("BT.2020 decode");
     assert_eq!(
         output_bt2020.pixels.format(),
-        &zenpixels::PixelFormat::RGB16_SRGB
+        &zenpixels::PixelFormat::RGBF32_LINEAR
             .with_primaries(zenpixels::Primaries::Bt2020)
             .unwrap()
     );
