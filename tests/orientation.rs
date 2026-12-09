@@ -439,7 +439,6 @@ fn manual_bake(src: &[u8], w: usize, h: usize, bpp: usize, orientation: Orientat
                 Orientation::Rotate90 => (h - 1 - dc, dr),
                 Orientation::Transverse => (h - 1 - dc, w - 1 - dr),
                 Orientation::Rotate270 => (dc, w - 1 - dr),
-                _ => (dr, dc),
             };
             let si = (sr * w + sc) * bpp;
             let di = (dr * nw + dc) * bpp;
