@@ -1,5 +1,5 @@
 //! Private forwarding view. Owned job stop policies remain shareable;
-//! a caller's explicitly borrowed stop policy remains bounded by its borrow.
+//! A caller's explicitly borrowed stop policy remains bounded by its borrow.
 use how_far::{
     Child, Execution, PhaseSpec, PlanError, Pulse, Report, SharedPulse, Stop, StopReason, Total,
     WithStop,

@@ -1,222 +1,478 @@
-//! Camera RAW and DNG decoder with zenpixels integration.
+//! Pure-Rust camera RAW/DNG decoder and photography development pipeline.
 //!
-//! Multiple decode backends available:
-//! - **`rawloader`** (default) — lightweight, Bayer-only, ~200 cameras
-//! - **`rawler`** — broader support: CR3, X-Trans, JXL-compressed DNG, ~300+ cameras
-//! - **`darktable`** — shells out to darktable-cli for 900+ cameras with full pipeline
-//!
-//! Output is controlled by [`OutputMode`]:
-//! - **Develop** (default): display-ready u16 sRGB
-//! - **Linear**: bounded linear f32
-//! - **LinearExtended**: scene-linear f32 preserving negative components and highlights
-//! - **CameraRaw**: raw camera f32 values
-//!
-//! # Supported formats
-//!
-//! - **DNG** (Adobe Digital Negative, including iPhone ProRAW with `rawler`)
-//! - **CR2** (Canon)
-//! - **CR3** (Canon, with `rawler`)
-//! - **NEF/NRW** (Nikon)
-//! - **ARW/SRF/SR2** (Sony)
-//! - **RAF** (Fujifilm)
-//! - **RW2** (Panasonic/Leica)
-//! - **PEF** (Pentax)
-//! - **ORF** (Olympus)
-//! - **ERF** (Epson)
-//! - **3FR** (Hasselblad)
-//! - **IIQ** (Phase One)
-//! - And many more
-//!
-//! # Quick start
-//!
-//! ```no_run
-//! use zenraw::{decode, RawDecodeConfig};
-//!
-//! let data: &[u8] = &[]; // your RAW file bytes
-//! let output = decode(data, &RawDecodeConfig::default(), None)?;
-//! println!("{}x{} {}", output.info.width, output.info.height, output.info.model);
-//! # Ok::<(), whereat::At<zenraw::RawError>>(())
-//! ```
-//!
-//! # Processing pipeline
-//!
-//! 1. Parse camera RAW file
-//! 2. Normalize sensor values using black/white levels
-//! 3. Demosaic Bayer CFA pattern → RGB (Malvar-He-Cutler by default)
-//! 4. Apply white balance coefficients
-//! 5. Apply camera→XYZ→sRGB color matrix
-//! 6. Optionally apply sRGB gamma curve
-//! 7. Optionally apply crop from camera metadata
+//! - `#![no_std]` + `alloc` core (`std` and `deflate` enabled by default; `jpeg`, `jxl`, `nikon-he`, `zencodec`, `inventory` opt-in)
+//! - `#![forbid(unsafe_code)]` across the entire workspace
+//! - Pure in-process Rust with zero external C libraries or subprocess shelling out
+//! - Cooperative cancellation & progress via [`how_far::Pulse`] / [`enough::Stop`]
+//! - Location-traced errors via [`whereat::At`]
+//! - Native [`zenpixels::PixelBuf`] output and optional [`zencodec`] 0.2 integration
 
+#![no_std]
 #![forbid(unsafe_code)]
-#![allow(unexpected_cfgs)]
 
 extern crate alloc;
+#[cfg(feature = "std")]
+extern crate std;
 
-// Crate info for whereat error tracing
 whereat::define_at_crate_info!();
 
-#[allow(dead_code)]
-pub(crate) mod alloc_util;
-pub mod classify;
-#[allow(dead_code)]
-pub mod color;
-#[allow(dead_code)]
-pub mod decode;
-pub mod demosaic;
-#[allow(dead_code)]
-pub mod dng_render;
-#[allow(dead_code)]
-pub(crate) mod dt_sigmoid;
 mod error;
-#[cfg(feature = "zencodec")]
-mod observation;
-#[allow(dead_code)]
-mod orient;
-#[allow(dead_code)]
-mod progress;
-/// SIMD kernels. Public only under `_dev` so `benches/kernel_tiers.rs` can
-/// measure each tier against the scalar one; NOT public API and not
-/// semver-covered.
-#[cfg(feature = "_dev")]
-pub mod simd;
-#[cfg(not(feature = "_dev"))]
-mod simd;
-#[allow(dead_code)]
-pub(crate) mod tiff_ifd;
-
-#[cfg(feature = "rawler")]
-mod rawler_backend;
-
-#[cfg(feature = "darktable")]
-pub mod darktable;
-
-#[cfg(feature = "exif")]
-pub mod exif;
-
-#[cfg(feature = "xmp")]
-#[allow(dead_code)]
-pub mod xmp;
-
-#[cfg(feature = "apple")]
-#[allow(dead_code)]
-pub mod apple;
-
 #[cfg(feature = "inventory")]
 mod inventory;
 #[cfg(feature = "zencodec")]
+mod observation;
+mod progress;
+#[cfg(feature = "zencodec")]
 mod zencodec_impl;
+
+#[cfg(feature = "apple")]
+pub mod apple {
+    //! Apple APPLEDNG / AMPF HDR gain-map and `ProfileGainTableMap` helpers.
+    pub use zenraw_parse::apple::{GainMapInfo, ProfileGainTableMap, extract_gain_map};
+}
+
+#[cfg(feature = "exif")]
+pub mod exif {
+    //! Pure-Rust EXIF/DNG metadata and embedded JPEG preview extraction.
+    pub use zenraw_parse::exif::{ExifMetadata, extract_dng_preview, is_ampf, read_metadata};
+}
+
+#[cfg(feature = "xmp")]
+pub mod xmp {
+    //! `no_std + alloc` XMP packet locator and property helpers.
+    pub use zenraw_parse::xmp::{extract_xmp, extract_xmp_range, get_xmp_property};
+}
+
+pub use error::{RawError, RawLimitKind, Result};
 #[cfg(feature = "zencodec")]
 pub use zencodec_impl::{DNG_FORMAT, RAW_FORMAT, RawDecoderConfig};
 
-pub use classify::{FileFormat, classify};
-pub use decode::{OutputMode, RawDecodeConfig, RawDecodeOutput, RawInfo, SensorLayout};
-pub use demosaic::DemosaicMethod;
-pub use dng_render::OutputPrimaries;
-pub use error::{RawError, RawLimitKind};
+// Re-export clean public domain types from the modular workspace crates
+// (never exposing archmage / magetypes / zenpixels-convert).
+pub use zenraw_cameras::{
+    BuiltinCameraDb, CameraDb, CameraQuery, CameraSpec, DcpProfile, parse_dcp,
+};
+pub use zenraw_develop::{
+    DemosaicMethod, DenoiseConfig, DevelopConfig, HighlightMode, OutputMode, OutputPrimaries,
+    ToneCurveMode,
+};
+pub use zenraw_parse::{
+    AllocPref, CfaPattern, DecodeLimits, FileFormat, RawData, RawImage, RawMetadata, SensorLayout,
+    classify,
+};
 
-// ── Public decode/probe dispatch ──────────────────────────────────────
+use alloc::string::String;
+use alloc::vec::Vec;
+use whereat::{ResultAtExt, at_crate};
+use zenpixels::PixelBuf;
 
-/// Decode a RAW/DNG file to a pixel buffer.
-///
-/// Uses the best available backend: rawler > rawloader.
-/// Default output is display-ready u16 sRGB ([`OutputMode::Develop`]).
-/// Pass `None` to disable observation, or `Some(pulse)` for cancellation and
-/// approximate progress through [`how_far::Pulse`]. Equal-weight child phases
-/// count completed batches; they do not predict elapsed time. The caller owns
-/// completion of the borrowed pulse. The external parser cannot report or
-/// observe cancellation until its call returns.
-#[allow(clippy::needless_return)]
+/// Configuration for high-level [`decode()`] (private fields + builders).
+#[derive(Clone, Debug, Default)]
+#[non_exhaustive]
+pub struct RawDecodeConfig {
+    limits: DecodeLimits,
+    develop: DevelopConfig,
+    dcp: Option<DcpProfile>,
+}
+
+impl RawDecodeConfig {
+    /// Create a default RAW decode configuration (`OutputMode::Develop`, `DemosaicMethod::Rcd`).
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    #[must_use]
+    pub fn with_demosaic(mut self, method: DemosaicMethod) -> Self {
+        self.develop = self.develop.with_demosaic(method);
+        self
+    }
+
+    #[must_use]
+    pub fn with_output(mut self, output: OutputMode) -> Self {
+        self.develop = self.develop.with_output(output);
+        self
+    }
+
+    #[must_use]
+    pub fn with_target(mut self, target: OutputPrimaries) -> Self {
+        self.develop = self.develop.with_target(target);
+        self
+    }
+
+    #[must_use]
+    pub fn with_highlight_mode(mut self, mode: HighlightMode) -> Self {
+        self.develop = self.develop.with_highlight_mode(mode);
+        self
+    }
+
+    #[must_use]
+    pub fn with_denoise(mut self, denoise: DenoiseConfig) -> Self {
+        self.develop = self.develop.with_denoise(denoise);
+        self
+    }
+
+    #[must_use]
+    pub fn with_tone_curve(mut self, mode: ToneCurveMode) -> Self {
+        self.develop = self.develop.with_tone_curve(mode);
+        self
+    }
+
+    #[must_use]
+    pub fn with_exposure_ev(mut self, ev: f32) -> Self {
+        self.develop = self.develop.with_exposure_ev(ev);
+        self
+    }
+
+    #[must_use]
+    pub fn with_baseline_exposure(mut self, apply: bool) -> Self {
+        self.develop = self.develop.with_baseline_exposure(apply);
+        self
+    }
+
+    #[must_use]
+    pub fn with_opcodes(mut self, apply: bool) -> Self {
+        self.develop = self.develop.with_opcodes(apply);
+        self
+    }
+
+    #[must_use]
+    pub fn with_crop(mut self, apply: bool) -> Self {
+        self.develop = self.develop.with_crop(apply);
+        self
+    }
+
+    #[must_use]
+    pub fn with_orientation(mut self, apply: bool) -> Self {
+        self.develop = self.develop.with_orientation(apply);
+        self
+    }
+
+    #[must_use]
+    pub fn with_wb(mut self, wb: [f32; 3]) -> Self {
+        self.develop = self.develop.with_wb_override(wb);
+        self
+    }
+
+    /// Attach a runtime-loaded Adobe `.dcp` camera profile ([`parse_dcp`]) to override
+    /// or supply color matrices, hue/sat maps, and tone curves for non-DNG or custom workflows.
+    #[must_use]
+    pub fn with_dcp(mut self, profile: DcpProfile) -> Self {
+        self.dcp = Some(profile);
+        self
+    }
+
+    #[must_use]
+    pub fn with_max_pixels(mut self, max_pixels: u64) -> Self {
+        self.limits = self.limits.with_max_pixels(max_pixels);
+        self.develop = self.develop.with_max_pixels(max_pixels);
+        self
+    }
+
+    #[must_use]
+    pub fn with_max_decode_bytes(mut self, max_bytes: u64) -> Self {
+        self.limits = self.limits.with_max_memory_bytes(max_bytes);
+        self.develop = self.develop.with_max_decode_bytes(max_bytes);
+        self
+    }
+
+    #[must_use]
+    pub fn with_max_input_bytes(mut self, max_bytes: u64) -> Self {
+        self.limits = self.limits.with_max_input_bytes(max_bytes);
+        self
+    }
+
+    #[must_use]
+    pub fn with_limits(mut self, limits: DecodeLimits) -> Self {
+        self.develop = self
+            .develop
+            .with_max_pixels(limits.max_pixels())
+            .with_max_decode_bytes(limits.max_memory_bytes())
+            .with_alloc_pref(limits.alloc_pref());
+        self.limits = limits;
+        self
+    }
+
+    #[must_use]
+    pub fn with_alloc_pref(mut self, pref: AllocPref) -> Self {
+        self.limits = self.limits.with_alloc_pref(pref);
+        self.develop = self.develop.with_alloc_pref(pref);
+        self
+    }
+
+    #[must_use]
+    pub fn limits(&self) -> &DecodeLimits {
+        &self.limits
+    }
+
+    #[must_use]
+    pub fn develop_config(&self) -> &DevelopConfig {
+        &self.develop
+    }
+}
+
+/// Metadata summary returned by [`probe()`] and [`decode()`].
+#[derive(Clone, Debug)]
+#[non_exhaustive]
+pub struct RawInfo {
+    width: u32,
+    height: u32,
+    sensor_width: u32,
+    sensor_height: u32,
+    cfa_pattern: String,
+    sensor_layout: SensorLayout,
+    orientation: u16,
+    bit_depth: Option<u8>,
+    make: String,
+    model: String,
+    is_dng: bool,
+    baseline_exposure: f64,
+    noise_profile: Vec<(f64, f64)>,
+    xmp: Option<String>,
+}
+
+impl RawInfo {
+    pub(crate) fn from_metadata(meta: &RawMetadata, apply_crop: bool, apply_orient: bool) -> Self {
+        let (mut w, mut h) = if apply_crop {
+            meta.cropped_dimensions()
+        } else {
+            (meta.width, meta.height)
+        };
+        let mut orient = meta.orientation;
+        if apply_orient && (5..=8).contains(&orient) {
+            core::mem::swap(&mut w, &mut h);
+            orient = 1;
+        } else if apply_orient {
+            orient = 1;
+        }
+        Self {
+            width: w,
+            height: h,
+            sensor_width: meta.width,
+            sensor_height: meta.height,
+            cfa_pattern: meta
+                .cfa
+                .as_ref()
+                .map(CfaPattern::to_pattern_string)
+                .unwrap_or_default(),
+            sensor_layout: meta.sensor_layout,
+            orientation: orient,
+            bit_depth: u8::try_from(meta.bits_per_sample).ok(),
+            make: meta.make.clone(),
+            model: meta.model.clone(),
+            is_dng: meta.dng_version.is_some(),
+            baseline_exposure: meta.color_profile.baseline_exposure,
+            noise_profile: meta.color_profile.noise_profile.clone(),
+            xmp: meta.xmp.clone(),
+        }
+    }
+
+    #[must_use]
+    pub const fn width(&self) -> u32 {
+        self.width
+    }
+
+    #[must_use]
+    pub const fn height(&self) -> u32 {
+        self.height
+    }
+
+    #[must_use]
+    pub const fn sensor_width(&self) -> u32 {
+        self.sensor_width
+    }
+
+    #[must_use]
+    pub const fn sensor_height(&self) -> u32 {
+        self.sensor_height
+    }
+
+    #[must_use]
+    pub fn cfa_pattern(&self) -> &str {
+        &self.cfa_pattern
+    }
+
+    #[must_use]
+    pub const fn sensor_layout(&self) -> SensorLayout {
+        self.sensor_layout
+    }
+
+    #[must_use]
+    pub const fn orientation(&self) -> u16 {
+        self.orientation
+    }
+
+    #[must_use]
+    pub const fn bit_depth(&self) -> Option<u8> {
+        self.bit_depth
+    }
+
+    #[must_use]
+    pub fn make(&self) -> &str {
+        &self.make
+    }
+
+    #[must_use]
+    pub fn model(&self) -> &str {
+        &self.model
+    }
+
+    #[must_use]
+    pub const fn is_dng(&self) -> bool {
+        self.is_dng
+    }
+
+    #[must_use]
+    pub const fn baseline_exposure(&self) -> f64 {
+        self.baseline_exposure
+    }
+
+    /// Per-channel DNG `NoiseProfile` (`0xC761`) `(shot_noise, read_noise)` pairs (`Var(x) = S*x + O`).
+    #[must_use]
+    pub fn noise_profile(&self) -> &[(f64, f64)] {
+        &self.noise_profile
+    }
+
+    #[must_use]
+    pub fn xmp(&self) -> Option<&str> {
+        self.xmp.as_deref()
+    }
+}
+
+/// Decoded and developed RAW/DNG image output.
+#[derive(Debug)]
+pub struct RawDecodeOutput {
+    pixels: PixelBuf,
+    info: RawInfo,
+}
+
+impl RawDecodeOutput {
+    #[must_use]
+    pub fn pixels(&self) -> &PixelBuf {
+        &self.pixels
+    }
+
+    #[must_use]
+    pub fn into_pixels(self) -> PixelBuf {
+        self.pixels
+    }
+
+    #[must_use]
+    pub fn info(&self) -> &RawInfo {
+        &self.info
+    }
+
+    #[must_use]
+    pub fn into_parts(self) -> (PixelBuf, RawInfo) {
+        (self.pixels, self.info)
+    }
+}
+
+/// Detect whether leading bytes look like a recognized RAW or DNG container.
+#[must_use]
+pub fn is_raw_file(data: &[u8]) -> bool {
+    classify(data).is_raw()
+}
+
+/// Probe a RAW/DNG file's metadata in O(header) time without decoding sensor pixels.
+pub fn probe(data: &[u8], pulse: Option<&dyn how_far::Pulse>) -> Result<RawInfo> {
+    probe_with_limits(data, &DecodeLimits::default(), pulse)
+}
+
+/// Probe with explicit resource limits.
+pub fn probe_with_limits(
+    data: &[u8],
+    limits: &DecodeLimits,
+    pulse: Option<&dyn how_far::Pulse>,
+) -> Result<RawInfo> {
+    let mut seq = progress::Sequence::new(pulse.unwrap_or(&how_far::NoPulse), &["Probe RAW"]);
+    let res = seq.run(|p| {
+        progress::total(p, 1);
+        let meta =
+            at_crate!(zenraw_parse::probe(data, limits, Some(p))).map_err_at(RawError::from)?;
+        p.advance(1);
+        Ok(RawInfo::from_metadata(&meta, true, false))
+    });
+    seq.complete(res)
+}
+
+/// Parse raw sensor pixels without running the development pipeline.
+pub fn parse_raw(
+    data: &[u8],
+    limits: &DecodeLimits,
+    pulse: Option<&dyn how_far::Pulse>,
+) -> Result<RawImage> {
+    at_crate!(zenraw_parse::decode(data, limits, pulse)).map_err_at(RawError::from)
+}
+
+/// Decode and develop a RAW/DNG file into a [`zenpixels::PixelBuf`].
 pub fn decode(
     data: &[u8],
-    config: &decode::RawDecodeConfig,
+    config: &RawDecodeConfig,
     pulse: Option<&dyn how_far::Pulse>,
-) -> crate::error::Result<decode::RawDecodeOutput> {
-    #[cfg(feature = "rawler")]
-    {
-        return rawler_backend::decode(data, config, pulse.unwrap_or(&how_far::NoPulse));
-    }
-    #[cfg(all(feature = "rawloader", not(feature = "rawler")))]
-    {
-        return decode::decode(data, config, pulse.unwrap_or(&how_far::NoPulse));
-    }
-    #[cfg(not(any(feature = "rawloader", feature = "rawler")))]
-    {
-        let _ = (data, config, pulse);
-        Err(whereat::at!(RawError::Dependency(
-            "no decode backend enabled — enable `rawloader` or `rawler` feature".into()
-        )))
-    }
+) -> Result<RawDecodeOutput> {
+    decode_with_db(data, config, &BuiltinCameraDb, pulse)
 }
 
-/// Probe a RAW/DNG file for metadata without decoding pixels.
-///
-/// Pass `None` or a borrowed [`how_far::Pulse`]. Probing reports one completed
-/// operation; the external parser has no interior progress/cancellation hook.
-/// The caller owns completion of the borrowed pulse.
-#[allow(clippy::needless_return)]
-pub fn probe(
+/// Decode and develop a RAW/DNG file with a custom [`CameraDb`] provider (DI).
+pub fn decode_with_db(
     data: &[u8],
+    config: &RawDecodeConfig,
+    db: &dyn CameraDb,
     pulse: Option<&dyn how_far::Pulse>,
-) -> crate::error::Result<decode::RawInfo> {
-    let mut progress = progress::Sequence::new(pulse.unwrap_or(&how_far::NoPulse), &["Probe RAW"]);
-    let result = progress.run(|pulse| {
-        progress::total(pulse, 1);
-        let info = probe_inner(data, pulse)?;
-        pulse.advance(1);
-        Ok(info)
+) -> Result<RawDecodeOutput> {
+    let mut seq = progress::Sequence::new(
+        pulse.unwrap_or(&how_far::NoPulse),
+        &["Parse RAW sensor data", "Develop RAW pipeline"],
+    );
+    let res = seq.run(|p| {
+        let mut raw = at_crate!(zenraw_parse::decode(data, &config.limits, Some(p)))
+            .map_err_at(RawError::from)?;
+        // Enrich missing metadata from injected CameraDb (no-op for self-describing DNGs)
+        let query = CameraQuery {
+            make: &raw.metadata.make,
+            model: &raw.metadata.model,
+            mode: None,
+            iso: None,
+            bit_depth: Some(raw.metadata.bits_per_sample),
+        };
+        if let Some(spec) = db.lookup(&query) {
+            spec.apply_missing_metadata(&mut raw.metadata);
+        }
+        if let Some(ref dcp) = config.dcp {
+            dcp.apply_to(&mut raw.metadata.color_profile);
+        }
+        Ok(raw)
     });
-    progress.complete(result)
+
+    let raw = match res {
+        Ok(r) => r,
+        Err(e) => return seq.complete(Err(e)),
+    };
+
+    let dev_res = seq.run(|p| {
+        let out = at_crate!(zenraw_develop::develop(&raw, &config.develop, Some(p)))
+            .map_err_at(RawError::from)?;
+        let info = RawInfo::from_metadata(
+            &raw.metadata,
+            config.develop.apply_crop(),
+            out.orientation_applied,
+        );
+        Ok(RawDecodeOutput {
+            pixels: out.pixels,
+            info,
+        })
+    });
+    seq.complete(dev_res)
 }
 
-#[allow(clippy::needless_return)]
-pub(crate) fn probe_inner(
-    data: &[u8],
-    pulse: &dyn how_far::Pulse,
-) -> crate::error::Result<decode::RawInfo> {
-    pulse
-        .check()
-        .map_err(|reason| whereat::at!(RawError::from(reason)))?;
-    let info = probe_backend(data, pulse)?;
-    pulse
-        .check()
-        .map_err(|reason| whereat::at!(RawError::from(reason)))?;
-    Ok(info)
-}
-
-#[allow(clippy::needless_return)]
-fn probe_backend(data: &[u8], pulse: &dyn how_far::Pulse) -> crate::error::Result<decode::RawInfo> {
-    #[cfg(feature = "rawler")]
-    {
-        return rawler_backend::probe(data, pulse);
-    }
-    #[cfg(all(feature = "rawloader", not(feature = "rawler")))]
-    {
-        return decode::probe(data, pulse);
-    }
-    #[cfg(not(any(feature = "rawloader", feature = "rawler")))]
-    {
-        let _ = (data, pulse);
-        Err(whereat::at!(RawError::Dependency(
-            "no decode backend enabled — enable `rawloader` or `rawler` feature".into()
-        )))
-    }
-}
-
-/// Detect whether a byte slice looks like a supported RAW/DNG file.
-pub fn is_raw_file(data: &[u8]) -> bool {
-    decode::is_raw_file(data)
-}
-
-/// Result type alias for zenraw operations.
-pub type Result<T> = core::result::Result<T, whereat::At<RawError>>;
-
-/// Test-only shim exposing the sRGB encoder to `tests/srgb_encode_accuracy.rs`.
-///
-/// NOT public API. `linear_to_srgb_u8` is `pub(crate)`; this forwards to it so
-/// the accuracy of the threshold table can be pinned from an integration test
-/// without widening the module.
-#[doc(hidden)]
-pub fn __test_linear_to_srgb_u8(linear: &[f32]) -> alloc::vec::Vec<u8> {
-    crate::dng_render::linear_to_srgb_u8(linear)
+#[cfg(feature = "zencodec")]
+pub(crate) fn probe_inner(data: &[u8], pulse: &dyn how_far::Pulse) -> Result<RawInfo> {
+    let meta = at_crate!(zenraw_parse::probe(
+        data,
+        &DecodeLimits::default(),
+        Some(pulse)
+    ))
+    .map_err_at(RawError::from)?;
+    Ok(RawInfo::from_metadata(&meta, true, false))
 }
