@@ -476,7 +476,10 @@ mod tests {
         };
         let report = for_each_token_permutation(CompileTimePolicy::WarnStderr, |_| check());
         assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+        #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
         assert!(report.permutations_run >= 2);
+        #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+        assert!(report.permutations_run >= 1);
     }
 
     #[test]
@@ -525,7 +528,10 @@ mod tests {
                 }
             });
             assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+            #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
             assert!(report.permutations_run >= 2);
+            #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+            assert!(report.permutations_run >= 1);
         }
     }
 }
