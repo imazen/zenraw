@@ -10,11 +10,25 @@ cargo-fuzz = true
 [dependencies]
 libfuzzer-sys = "0.4.9"
 enough = "0.4.5"
+how-far = "0.1.0"
 
 [dependencies.zenraw]
 path = ".."
 default-features = false
-features = ["std", "rawloader"]
+features = ["std", "deflate", "exif", "xmp", "apple", "zencodec", "inventory"]
+
+[dependencies.zenraw-parse]
+path = "../crates/zenraw-parse"
+default-features = false
+features = ["std", "deflate"]
+
+[dependencies.zenraw-cameras]
+path = "../crates/zenraw-cameras"
+default-features = false
+features = ["std"]
+
+[dependencies.zencodec]
+version = ">=0.2.0, <0.3.0"
 
 # Prevent this from interfering with workspaces
 [workspace]
@@ -22,6 +36,10 @@ members = ["."]
 
 [profile.release]
 debug = 1
+
+[features]
+default = []
+inventory = []
 
 [[bin]]
 name = "fuzz_classify"
@@ -33,15 +51,67 @@ name = "fuzz_decode"
 path = "fuzz_targets/fuzz_decode.rs"
 doc = false
 
-[features]
-inventory = ["zenraw/inventory", "dep:zencodec"]
+[[bin]]
+name = "fuzz_tiff"
+path = "fuzz_targets/fuzz_tiff.rs"
+doc = false
 
-[dependencies.zencodec]
-version = ">=0.2.0, <0.3.0"
-optional = true
+[[bin]]
+name = "fuzz_ljpeg"
+path = "fuzz_targets/fuzz_ljpeg.rs"
+doc = false
+
+[[bin]]
+name = "fuzz_dng"
+path = "fuzz_targets/fuzz_dng.rs"
+doc = false
+
+[[bin]]
+name = "fuzz_cr2"
+path = "fuzz_targets/fuzz_cr2.rs"
+doc = false
+
+[[bin]]
+name = "fuzz_nef"
+path = "fuzz_targets/fuzz_nef.rs"
+doc = false
+
+[[bin]]
+name = "fuzz_arw"
+path = "fuzz_targets/fuzz_arw.rs"
+doc = false
+
+[[bin]]
+name = "fuzz_pef"
+path = "fuzz_targets/fuzz_pef.rs"
+doc = false
+
+[[bin]]
+name = "fuzz_raf"
+path = "fuzz_targets/fuzz_raf.rs"
+doc = false
+
+[[bin]]
+name = "fuzz_rw2"
+path = "fuzz_targets/fuzz_rw2.rs"
+doc = false
+
+[[bin]]
+name = "fuzz_orf"
+path = "fuzz_targets/fuzz_orf.rs"
+doc = false
+
+[[bin]]
+name = "fuzz_tiff_ep"
+path = "fuzz_targets/fuzz_tiff_ep.rs"
+doc = false
+
+[[bin]]
+name = "fuzz_metadata"
+path = "fuzz_targets/fuzz_metadata.rs"
+doc = false
 
 [[bin]]
 name = "inventory"
 path = "fuzz_targets/inventory.rs"
 doc = false
-required-features = ["inventory"]
