@@ -97,6 +97,14 @@ fn verify_dng_against_libraw(libraw_bin_dir: &Path, dng_path: &Path) {
     }
 }
 
+fn link_or_copy_file(src: &Path, dst: &Path) {
+    let _ = std::fs::remove_file(dst);
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(src, dst).expect("symlink oracle input");
+    #[cfg(not(unix))]
+    std::fs::copy(src, dst).expect("copy oracle input");
+}
+
 fn check_raw_against_libraw(libraw_bin_dir: &Path, dng_path: &Path) -> Result<(), String> {
     if !dng_path.exists() {
         return Err(format!(
@@ -130,8 +138,7 @@ fn check_raw_against_libraw(libraw_bin_dir: &Path, dng_path: &Path) -> Result<()
     std::fs::create_dir_all(&tmp_dir).unwrap();
     let fname = dng_path.file_name().unwrap();
     let tmp_in = tmp_dir.join(fname);
-    let _ = std::fs::remove_file(&tmp_in);
-    std::os::unix::fs::symlink(dng_path, &tmp_in).unwrap();
+    link_or_copy_file(dng_path, &tmp_in);
 
     let (lr_w, lr_h, lr_c, lr_samples, lr_img_h) = if our_spp == 1 {
         let pgm = tmp_dir.join(format!("{}.pgm", fname.to_string_lossy()));
@@ -342,7 +349,7 @@ fn check_raw_against_libraw(libraw_bin_dir: &Path, dng_path: &Path) -> Result<()
     let _ = std::fs::remove_file(&tmp_dcraw_in);
     let _ = std::fs::remove_file(&dcraw_ppm);
     let _ = std::fs::remove_file(&dcraw_pgm);
-    std::os::unix::fs::symlink(dng_path, &tmp_dcraw_in).unwrap();
+    link_or_copy_file(dng_path, &tmp_dcraw_in);
     let st = Command::new(libraw_bin_dir.join("dcraw_emu"))
         .args(["-w", "-6", "-o", "1", "-W"])
         .arg(&tmp_dcraw_in)
