@@ -212,12 +212,12 @@ Tag stores `N*2` doubles for N color channels: `[S_0, O_0, S_1, O_1, ..., S_n, O
 
 | Algorithm | Quality | Speed | Memory | Best For |
 |-----------|---------|-------|--------|----------|
-| Bilinear | Poor | Fastest | Minimal | Thumbnails only |
-| Malvar-He-Cutler | Good | Very fast | Minimal | Fast preview |
+| Bilinear | Basic | Fastest | Minimal | Thumbnails only |
 | VNG4 | Good | Moderate | Low | Smooth areas, crosstalk |
 | AHD | Good | Moderate | Moderate | General purpose |
 | DCB | Good+ | Moderate | Moderate | No-AA-filter cameras |
 | RCD | Very good | Fast | Moderate | Default/general, astro |
+| MLRI | Very good+ | Moderate | Moderate | Fine texture, moire resistance |
 | AMaZE | Excellent | Slow | High | Low-ISO, max quality |
 | LMMSE | Very good | Slow | High | High-ISO, noisy images |
 | IGV | Very good | Moderate | Moderate | Moire suppression |
@@ -237,45 +237,6 @@ Average the 2 or 4 nearest same-color neighbors. Produces severe zipper artifact
 G at R location: G = (G_top + G_bottom + G_left + G_right) / 4
 R at G in R row: R = (R_left + R_right) / 2
 R at B location: R = (R_tl + R_tr + R_bl + R_br) / 4
-```
-
-#### Malvar-He-Cutler (MHC)
-Linear 5x5 filters with gradient correction. Adds Laplacian of the known channel to bilinear interpolation of the missing channel. All filters use divisor of **16** and integer arithmetic.
-
-**G at R (or B) locations, scaled by 1/16:**
-```
- 0   0  -1   0   0
- 0   0   2   0   0
--1   2   4   2  -1
- 0   0   2   0   0
- 0   0  -1   0   0
-```
-
-**R at G in R row (B at G in B row), scaled by 1/16:**
-```
- 0   0   0.5  0   0
- 0  -1   0   -1   0
--1   4   5    4  -1
- 0  -1   0   -1   0
- 0   0   0.5  0   0
-```
-
-**R at G in B row (B at G in R row), scaled by 1/16:**
-```
- 0   0  -1   0   0
- 0  -1   4  -1   0
- 0.5 0   5   0   0.5
- 0  -1   4  -1   0
- 0   0  -1   0   0
-```
-
-**R at B (B at R), scaled by 1/16:**
-```
- 0   0  -1.5  0   0
- 0   2   0    2   0
--1.5 0   6    0  -1.5
- 0   2   0    2   0
- 0   0  -1.5  0   0
 ```
 
 #### AHD (Adaptive Homogeneity-Directed)
@@ -301,10 +262,10 @@ Similar approach to AHD but uses a different correction strategy. Good for camer
 3. Adaptively select interpolation direction based on gradient strength
 4. Reconstruct R and B from local color differences using complete green channel
 
-**License: MIT.** This is the recommended default algorithm for a new implementation. Fast, high quality, and darktable's default.
+Fast, high-quality directional algorithm with ratio-corrected green interpolation; default in `zenraw` and darktable.
 
 #### AMaZE (Aliasing Minimization and Zipper Elimination)
-Complex algorithm by Emil Martinec. Excellent at low ISO but slow and memory-hungry. Uses adaptive color-difference interpolation with sophisticated edge detection. Licensed under GPL3 in RawTherapee's implementation.
+Complex algorithm using adaptive color-difference interpolation with multi-stage edge detection. High detail at low ISO with higher compute and memory cost.
 
 #### LMMSE (Linear Minimum Mean Square Error)
 Statistical approach minimizing mean squared error. Excellent noise handling. Very computationally expensive and memory-heavy. Best for high-ISO images where noise suppression during demosaic matters.
@@ -317,10 +278,10 @@ Both darktable and RawTherapee support hybrid approaches (e.g., "RCD+VNG4"):
 
 ### Recommendation for a Codec
 
-1. **Bilinear** for thumbnail generation
-2. **RCD** as default (MIT, fast, high quality)
-3. **Optional LMMSE** for high-ISO denoising path
-4. Consider dual RCD+VNG4 for maximum quality
+1. **Bilinear** for fast thumbnail generation
+2. **RCD** as default (fast, low scratch RAM, high edge quality)
+3. **MLRI / LMMSE** for fine detail, moire suppression, and noisy high-ISO images
+4. Optional dual-demosaic blending for combined edge and flat-area fidelity
 
 ---
 
@@ -645,78 +606,9 @@ The negative b value indicates measurement noise in the calibration; clamp to 0 
 
 ---
 
-## 5. Existing Rust Crates for Raw Processing
+## 5. Existing Rust Crates
 
-### rawler (dnglab)
-
-- **Repo:** https://github.com/dnglab/dnglab
-- **License:** LGPL-2.1
-- **Status:** Active development (alpha), 500+ camera models
-- **Provides:**
-  - Full DNG reading and writing
-  - Decoding of CR3 (Canon), NEF (Nikon), ARW (Sony), RAF (Fuji), ORF (Olympus), RW2 (Panasonic), and many more
-  - LJPEG and JPEG-XL compression for DNG output
-  - Camera database with color matrices, black/white levels, crop areas
-  - TOML-based camera config with `color_matrix`, `xyz_to_cam`, `whitelevel`, `blacklevel`, `active_area`
-  - Lens metadata resolution
-  - Bit-level decompression (Huffman, CRX, etc.)
-  - X-Trans CFA support (Fuji)
-- **API Warning:** Not yet stable, not following semver
-- **Key types:** `RawImage`, `Camera`, `RawSource`, `BitPump` trait, `RawlerError`
-
-### rawloader
-
-- **Repo:** https://github.com/pedrocr/rawloader
-- **License:** LGPL-2.1
-- **Status:** Maintained, v0.37.x, focused and stable
-- **Provides:**
-  - Raw data extraction (pixel values exactly as encoded)
-  - Camera identification (EXIF + cleaned-up name)
-  - Crop margins (top, right, bottom, left)
-  - Black/white levels per channel
-  - White balance multipliers
-  - Color matrix (camera → XYZ)
-  - CFA/Bayer pattern description
-- **Does NOT provide:** Demosaicing, color pipeline, DNG writing
-- **Good for:** Building your own pipeline on top of extracted raw data
-
-### bayer (libbayer)
-
-- **Repo:** https://github.com/wangds/libbayer
-- **License:** MIT/Apache-2.0
-- **Status:** Small utility crate
-- **Provides:** Demosaicing algorithms for 8-bit and 16-bit Bayer images
-- **Algorithms:** Bilinear, nearest-neighbor
-- **Good for:** Simple demosaic needs, no advanced algorithms
-
-### quickraw
-
-- **Repo:** https://github.com/RawLabo/quickraw
-- **License:** MIT
-- **Status:** Last update ~2023, possibly unmaintained
-- **Provides:** Pure Rust decode and render from raw files
-- **Note:** Uses integer math for speed over precision
-
-### rsraw
-
-- **Crate:** https://crates.io/crates/rsraw
-- **Status:** Wrapper around LibRaw (FFI), recent activity 2025
-- **Provides:** Safe Rust bindings to LibRaw's full processing pipeline
-
-### dng (crate)
-
-- **Crate:** https://lib.rs/crates/dng
-- **Provides:** DNG file writing utilities
-
-### Summary: What's Missing in the Ecosystem
-
-No single Rust crate provides a complete, high-quality, pure-Rust raw processing pipeline with:
-- Modern demosaicing (RCD, AMaZE)
-- Full DNG color model implementation
-- Noise profiling and denoising
-- Lens correction
-
-rawler/dnglab comes closest but is focused on format conversion rather than being a processing library. rawloader provides clean extraction but no processing. There's a clear gap for a focused raw processing codec library.
+See [rust-ecosystem.md](rust-ecosystem.md) for the current overview of Rust RAW processing crates.
 
 ---
 
@@ -799,72 +691,15 @@ When present, DNG opcodes should be preferred over lensfun because they are came
 
 ---
 
-## 7. Adobe DNG SDK
+## 7. Minimum Viable DNG Reader
 
-### What It Provides
-
-The DNG SDK is Adobe's reference implementation in C++. Key components:
-
-- **DNG reading:** Complete TIFF/IFD parser with all DNG tags
-- **DNG writing:** Generating valid DNG files
-- **Color processing:** Full implementation of the DNG color model (matrix interpolation, forward/color matrix paths, chromatic adaptation)
-- **Opcode processing:** WarpRectilinear, FixVignetteRadial, GainMap, etc.
-- **Lossless JPEG codec:** LJPEG compression/decompression
-- **Linearization:** LinearizationTable and black level handling
-- **Validation:** DNG file validation tools
-
-### Key Source Files (from the SDK)
-
-- `dng_color_spec.cpp` - The complete DNG color pipeline implementation
-- `dng_opcode.cpp` / `dng_opcode_list.cpp` - Opcode processing
-- `dng_negative.cpp` - The main raw image container
-- `dng_image_writer.cpp` - DNG file writing
-- `dng_lossless_jpeg.cpp` - LJPEG codec
-- `dng_camera_profile.cpp` - Camera profile (matrices, tone curves, HSL maps)
-
-### Minimum Viable DNG Reader
-
-To read a DNG and produce a viewable image, you need at minimum:
+To read a DNG and produce a viewable image:
 
 1. **TIFF parser:** Read IFD chains, handle byte order (little/big endian), parse tag types (BYTE, SHORT, LONG, RATIONAL, SRATIONAL, etc.)
-
 2. **Navigate to raw SubIFD:** Follow SubIFDs tag, find IFD with NewSubFileType=0
-
-3. **Read raw data:** Handle strip/tile layout, decompress (uncompressed or LJPEG)
-
-4. **Extract metadata:**
-   - BlackLevel, WhiteLevel (or defaults: 0 and 2^bps - 1)
-   - CFARepeatPatternDim + CFAPattern (or default RGGB)
-   - AsShotNeutral (or AsShotWhiteXY)
-   - ColorMatrix1 (required for non-monochrome)
-   - ForwardMatrix1 (optional but preferred)
-   - ActiveArea, DefaultCropOrigin, DefaultCropSize
-
-5. **Process:**
-   - Subtract black level, normalize by white level
-   - Apply white balance from AsShotNeutral
-   - Demosaic (even bilinear works for MVP)
-   - Apply ForwardMatrix (or inverted ColorMatrix + Bradford adaptation)
-   - Convert XYZ D50 → XYZ D65 → linear sRGB
-   - Apply sRGB gamma
-
-6. **Optional but important:**
-   - OpcodeList2 processing (GainMap for smartphones)
-   - CalibrationIlluminant interpolation for dual-illuminant profiles
-   - Tone curve (BaselineToneCurve or default DNG tone curve)
-   - Highlight recovery / clipping
-
-### What You Can Skip Initially
-
-- OpcodeList1 (pre-linearization corrections, rare)
-- OpcodeList3 (post-demosaic corrections, rare)
-- ProfileHueSatMap (HSL-based profile adjustments)
-- ProfileLookTable (3D LUT adjustments)
-- ProfileToneCurve (custom tone curves)
-- Semantic masks and depth data (DNG 1.6+)
-- CameraCalibration matrices (per-unit calibration, usually identity)
-- AnalogBalance (usually identity)
-- JPEG-XL compressed raw data (newer feature)
+3. **Read raw data:** Handle strip/tile layout, decompress (uncompressed, LJPEG, Deflate, JPEG, or JPEG XL)
+4. **Extract metadata:** BlackLevel, WhiteLevel, CFARepeatPatternDim + CFAPattern, AsShotNeutral / AsShotWhiteXY, ColorMatrix1/2, ForwardMatrix1/2, ActiveArea, DefaultCropOrigin/Size
+5. **Process:** Linearization + black/white normalize, OpcodeList1/2, pre-demosaic WB, demosaic, OpcodeList3, ForwardMatrix (or inverted ColorMatrix + Bradford adaptation), tone curve, sRGB transfer.
 
 ---
 
@@ -1005,23 +840,12 @@ fn interpolation_weight(cct: f64, cct_1: f64, cct_2: f64) -> f64 {
 - [DNG Specification 1.4.0.0 (PDF)](https://www.kronometric.org/phot/processing/DNG/dng_spec_1.4.0.0.pdf)
 - [Developing a RAW Photo by Hand Part 2](https://www.odelama.com/photo/Developing-a-RAW-Photo-by-hand/Developing-a-RAW-Photo-by-hand_Part-2/)
 - [Colour-HDRI DNG Module (Python reference)](https://colour-hdri.readthedocs.io/en/develop/_modules/colour_hdri/models/dng.html)
-- [Adobe DNG SDK Source](https://github.com/aizvorski/dng_sdk)
 - [RawPedia Demosaicing](https://rawpedia.rawtherapee.com/Demosaicing)
 - [darktable Demosaic Manual](https://docs.darktable.org/usermanual/4.8/en/module-reference/processing-modules/demosaic/)
-- [RCD Demosaicing (MIT, GitHub)](https://github.com/LuisSR/RCD-Demosaicing)
-- [Malvar-He-Cutler IPOL Article](http://www.ipol.im/pub/art/2011/g_mhcd/revisions/2011-08-14/g_mhcd.htm)
 - [A Simple DSLR Camera Sensor Noise Model](https://www.odelama.com/photo/A-Simple-DSLR-Camera-Sensor-Noise-Model/)
 - [darktable Noise Profiling](https://www.darktable.org/2012/12/profiling-sensor-and-photon-noise/)
 - [Lensfun Calibration Format](https://lensfun.github.io/manual/v0.3.2/elem_calibration.html)
-- [Lensfun Lens API](https://lensfun.github.io/manual/latest/group__Lens.html)
 - [Lensfun Distortion Tutorial](https://lensfun.github.io/calibration-tutorial/lens-distortion.html)
-- [rawler DNG Tags (docs.rs)](https://docs.rs/rawler/latest/rawler/tags/enum.DngTag.html)
-- [dnglab Architecture (DeepWiki)](https://deepwiki.com/dnglab/dnglab)
-- [rawloader (GitHub)](https://github.com/pedrocr/rawloader)
-- [DNG TIFF Tags Source](https://graphics.stanford.edu/papers/fcam/html/_t_i_f_f_tags_8cpp_source.html)
-- [DNG Opcodes Editor](https://github.com/electro-logic/DngOpcodesEditor)
-- [Android DngUtils.h](https://android.googlesource.com/platform/frameworks/av/+/master/media/img_utils/include/img_utils/DngUtils.h)
 - [sRGB Wikipedia](https://en.wikipedia.org/wiki/SRGB)
 - [ICC D65 to D50 Chad Tag](https://www.color.org/chadtag.xalter)
-- [LibRaw Demosaic Analysis](https://www.libraw.org/node/2306)
 - [Imatest Sensor Noise](https://www.imatest.com/imaging/image-sensor-noise/)

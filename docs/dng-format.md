@@ -163,7 +163,4 @@ To decode a DNG and produce a viewable image:
 
 ## Test Data
 
-5,000 DNG files from the MIT-Adobe FiveK dataset are available at:
-`/mnt/v/input/fivek/dng/`
-
-These cover a wide range of cameras (Canon, Nikon, Leica, Olympus, Fuji, etc.) and are ideal for testing format support and color accuracy.
+External multi-camera DNG corpora (such as the MIT-Adobe FiveK DNG dataset, supplied via `ZENRAW_FIVEK_DNG_DIR`) cover a wide range of cameras (Canon, Nikon, Leica, Olympus, Fujifilm, Kodak, etc.) and are used with the opt-in LibRaw oracle test suite (`ZENRAW_ORACLE_TEST=1`).

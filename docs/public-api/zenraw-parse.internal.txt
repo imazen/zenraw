@@ -1,0 +1,46 @@
+# zenraw-parse public API — doc(hidden) items and excluded-feature surface
+# excluded features: (none)
+# (regenerated on every `cargo test` by zenutils-apidoc; ZEN_API_DOC=check verifies, =off skips).
+# Encodings: crate-name prefix stripped; auto traits collapse to a
+# count + exceptions; trait impls collapse to one roster line per
+# type (method signatures live at the trait definition); blanket
+# impls omitted; re-export duplicates annotated `[also: path]`.
+# DO NOT EDIT BY HAND — commit regenerated changes with the code.
+
+## summary
+#
+#   inherent methods                           10
+#   trait roster entries (type × trait)         9
+#
+# per-module pub lines:
+#   classify                          1
+#   dng                               2
+#   error                             2
+#   limits                            1
+#   opcodes                           1
+#   tiff                              3
+
+## items (10 lines)
+
+pub fn classify::FileFormat::assert_fields_are_eq(&self)
+pub fn dng::CfaPattern::assert_fields_are_eq(&self)
+pub fn dng::SensorLayout::assert_fields_are_eq(&self)
+pub fn error::AllocPref::assert_fields_are_eq(&self)
+pub fn error::LimitKind::assert_fields_are_eq(&self)
+pub fn limits::DecodeLimits::assert_fields_are_eq(&self)
+pub fn opcodes::AreaSpec::assert_fields_are_eq(&self)
+pub fn tiff::ByteOrder::assert_fields_are_eq(&self)
+pub fn tiff::IfdKind::assert_fields_are_eq(&self)
+pub fn tiff::TiffKind::assert_fields_are_eq(&self)
+
+## trait impls (9 types)
+
+classify::FileFormat: TrivialClone
+dng::SensorLayout: TrivialClone
+error::AllocPref: TrivialClone
+error::LimitKind: TrivialClone
+opcodes::AreaSpec: TrivialClone
+opcodes::WarpRectilinearPlane: TrivialClone
+tiff::ByteOrder: TrivialClone
+tiff::IfdKind: TrivialClone
+tiff::TiffKind: TrivialClone

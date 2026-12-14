@@ -101,23 +101,8 @@ impl NoiseModel {
 }
 ```
 
-## Exposing in RawInfo
+## Exposing in `RawInfo` and Denoising
 
-zenraw should expose the noise model in `RawInfo` when available. The proposed additions below are **partially implemented**:
+`zenraw` parses DNG tag `51041` (`NoiseProfile`) into `RawMetadata::color_profile.noise_profile` and exposes it via `RawInfo::noise_profile()` (alongside `RawInfo::baseline_exposure()`).
 
-- `baseline_exposure` — **implemented** in `RawInfo` (populated by the rawler backend and `dng_render.rs`)
-- `noise_profile`, `iso`, `baseline_noise`, `baseline_sharpness` — **not yet implemented**
-
-```rust
-pub struct RawInfo {
-    // ... existing fields ...
-    pub baseline_exposure: Option<f64>,   // IMPLEMENTED: DNG BaselineExposure in EV
-    // Proposed (not yet implemented):
-    pub noise_profile: Option<NoiseModel>,
-    pub iso: Option<u32>,
-    pub baseline_noise: f64,      // relative noise (1.0 = baseline)
-    pub baseline_sharpness: f64,  // relative sharpness (1.0 = baseline)
-}
-```
-
-This lets zenfilters' auto-tune system make noise-aware decisions.
+When `DenoiseConfig::auto()` is configured on `RawDecodeConfig` / `DevelopConfig`, `zenraw-develop::denoise` drives an in-place opponent-color 2-level B3 À-Trous wavelet denoiser directly from the sensor's `NoiseProfile` variance model `Var(x) = S*x + O`. Downstream pipelines such as `zenfilters` can also read `RawInfo::noise_profile()` directly for noise-aware sharpening or filtering.

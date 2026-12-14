@@ -4,16 +4,13 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
+    tags:
+      - "v*"
+      - "zenraw-*-v*"
   pull_request:
     branches: [main]
 
 concurrency:
-  # `github.head_ref` is set ONLY on pull_request events. On a push it is
-  # empty, so the group fell through to `github.run_id` — unique per run,
-  # so pushes never collided and nothing was ever cancelled. `github.ref`
-  # is set on both event types (`refs/heads/main` on push,
-  # `refs/pull/N/merge` on a PR), so PR behaviour is unchanged while
-  # consecutive pushes to a branch now supersede each other.
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
@@ -24,6 +21,7 @@ env:
 jobs:
   test:
     name: Test (${{ matrix.os }})
+    if: github.repository_owner == 'imazen'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -39,118 +37,93 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
 
-      - name: Test (default features)
-        run: cargo test
+      - name: Test workspace (default features)
+        run: cargo test --workspace
 
-      - name: Exact normalization across runtime SIMD tiers
-        run: cargo test --features _dev --lib normalization_matches_scalar_bits_for_special_values -- --nocapture
+      - name: Test workspace (all features + doc tests)
+        run: |
+          cargo test --workspace --all-features
+          cargo test --workspace --doc --all-features
 
-      - name: Test (all features)
-        run: cargo test --features "rawler,darktable,exif,xmp,apple,zencodec,ultrahdr,inventory"
+      - name: SIMD tier parity (_dev)
+        run: cargo test --workspace --features _dev
 
-      - name: Disabled inventory contract
-        run: cargo test --features zencodec --test inventory_feature --test shared_contracts --test synthetic_dng
-
-      - name: Check (no-default-features, std only)
-        run: cargo check --no-default-features --features std
-
-  rawloader-only:
-    name: Test rawloader backend
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-
-      - name: Test (rawloader without rawler)
-        run: cargo test --no-default-features --features "std,rawloader,inventory"
-
-  rawler-only:
-    name: Test rawler backend
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-
-      # Regression gate for imazen/zenraw#10: the rawler backend must build
-      # and test WITHOUT the rawloader crate in the graph.
-      - name: Test (rawler without rawloader)
-        run: cargo test --no-default-features --features "std,rawler,inventory"
+      - name: Check no_std core (no-default-features)
+        run: cargo check --workspace --lib --no-default-features --features deflate
 
   feature-perms:
-    name: Feature permutations
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-
-      - name: Check (no-default-features, std only)
-        run: cargo check --no-default-features --features std
-
-      - name: Check (rawler,std)
-        run: cargo check --features "rawler,std"
-
-      # `--features rawler` above still pulls in default `rawloader`; these
-      # two are the combos from imazen/zenraw#10 that used to fail to compile.
-      - name: Check (no-default-features, std,rawler)
-        run: cargo check --no-default-features --features "std,rawler,inventory"
-
-      - name: Check (no-default-features, std,rawler,ultrahdr)
-        run: cargo check --no-default-features --features "std,rawler,ultrahdr"
-
-      - name: Check (zencodec)
-        run: cargo check --features zencodec
-
-      - name: Check (exif,xmp,apple)
-        run: cargo check --features "exif,xmp,apple"
-
-      - name: Check (zencodec,ultrahdr,exif)
-        run: cargo check --features "zencodec,ultrahdr,exif"
-
-      - name: Check (--all-features)
-        run: cargo check --all-features
-
-  clippy:
-    name: Clippy
+    name: Feature matrix & targets
+    if: github.repository_owner == 'imazen'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
-          components: clippy
+          targets: wasm32-unknown-unknown,aarch64-unknown-none
+      - uses: taiki-e/install-action@cargo-hack
       - uses: Swatinem/rust-cache@v2
 
-      - name: Clippy (all features)
-        run: cargo clippy --all-targets --features "rawler,darktable,exif,xmp,apple,zencodec,ultrahdr,inventory" -- -D warnings
+      - name: Feature powerset (depth 2, no-dev-deps)
+        run: cargo hack check --workspace --feature-powerset --depth 2 --no-dev-deps
 
-  fmt:
-    name: Format
+      - name: Check wasm32-unknown-unknown (+simd128)
+        run: |
+          cargo check --workspace --lib --no-default-features --features deflate --target wasm32-unknown-unknown
+          RUSTFLAGS="-C target-feature=+simd128" cargo check --workspace --lib --no-default-features --features deflate --target wasm32-unknown-unknown
+
+      - name: Check bare-metal no_std (aarch64-unknown-none)
+        run: cargo check --workspace --lib --no-default-features --features deflate --target aarch64-unknown-none
+
+      - name: Check disabled inventory contract
+        run: cargo test --features zencodec --test qualification --test dng_vertical_slice
+
+      - name: Check crate packaging
+        run: cargo package --workspace --no-verify
+
+  clippy-fmt-docs:
+    name: Clippy, Format & Docs
+    if: github.repository_owner == 'imazen'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
-          components: rustfmt
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
 
       - name: Format check
         run: cargo fmt --all -- --check
 
+      - name: Clippy (all targets, all features)
+        run: cargo clippy --workspace --all-targets --all-features -- -D warnings
+
+      - name: Clippy (no-default-features)
+        run: cargo clippy --workspace --no-default-features -- -D warnings
+
+      - name: Rustdoc (-D warnings)
+        env:
+          RUSTDOCFLAGS: "-D warnings"
+        run: cargo doc --workspace --no-deps --all-features
+
   msrv:
-    name: MSRV
+    name: MSRV (1.93)
+    if: github.repository_owner == 'imazen'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: taiki-e/install-action@cargo-hack
+      - uses: dtolnay/rust-toolchain@1.93.0
       - uses: Swatinem/rust-cache@v2
+        with:
+          key: msrv-1.93
 
-      - name: Check MSRV
-        run: cargo hack check --rust-version
+      - name: Check workspace on MSRV 1.93 (default & all features)
+        run: |
+          cargo check --workspace --no-default-features --features deflate
+          cargo check --workspace --all-features
 
   test-i686:
-    name: Inventory (i686)
+    name: 32-bit (i686)
+    if: github.repository_owner == 'imazen'
     runs-on: ubuntu-latest
     env:
       CROSS_CONTAINER_OPTS: --security-opt seccomp=unconfined
@@ -163,7 +136,6 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: cross-i686
-      - name: rawloader inventory
-        run: cross test --target i686-unknown-linux-gnu --no-default-features --features std,rawloader,inventory --lib --test inventory --test inventory_feature --test shared_contracts --test fuzz_regression
-      - name: rawler inventory
-        run: cross test --target i686-unknown-linux-gnu --no-default-features --features std,rawler,inventory,xmp --lib --test inventory --test inventory_feature --test shared_contracts --test fuzz_regression
+
+      - name: Test on i686 (all features)
+        run: cross test --target i686-unknown-linux-gnu --workspace --all-features

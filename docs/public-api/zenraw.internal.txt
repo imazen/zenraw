@@ -9,26 +9,11 @@
 
 ## summary
 #
-#   pub modules                                 1
-#   free functions                              3
-#   trait roster entries (type × trait)         6
-#
-# per-module pub lines:
-#   (root)                            2
-#   simd                              2
+#   trait roster entries (type × trait)         1
 
-## items (4 lines)
+## items (0 lines)
 
-pub fn __test_linear_to_srgb_u8(&[f32]) -> alloc::vec::Vec<u8>
-pub fn simd::extract_rgb_from_cpp(&[f32], usize, usize) -> alloc::vec::Vec<f32>
-pub fn simd::normalize_uniform(&[f32], f32, f32) -> alloc::vec::Vec<f32>
-pub mod simd
 
-## trait impls (6 types)
+## trait impls (1 types)
 
 RawLimitKind: TrivialClone
-classify::FileFormat: TrivialClone
-decode::OutputMode: TrivialClone
-decode::SensorLayout: TrivialClone
-demosaic::DemosaicMethod: TrivialClone
-dng_render::OutputPrimaries: TrivialClone

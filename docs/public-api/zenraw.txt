@@ -6,157 +6,52 @@
 # impls omitted; re-export duplicates annotated `[also: path]`.
 # DO NOT EDIT BY HAND — commit regenerated changes with the code.
 #
-# files: zenraw.txt 208 lines (supported surface) | zenraw.features.txt 166 added (features: apple,darktable,exif,inventory,rawler,rawloader,std,ultrahdr,xmp,zencodec) | zenraw.internal.txt 10 lines (7 hidden + 3 excluded-feature)
+# files: zenraw.txt 98 lines (supported surface) | zenraw.features.txt 23 added (features: apple,deflate,exif,inventory,jpeg,jxl,nikon-he,std,xmp,zencodec) | zenraw.internal.txt 1 lines (2 hidden + 0 excluded-feature)
 
 ## summary
 #
-#   pub modules                                 6
-#   pub types (struct/enum/trait/alias)        21
-#   free functions                              9
-#   inherent methods                           37
-#   struct fields                              66
-#   enum variants                              66
-#   trait roster entries (type × trait)        53
-#   auto-trait-complete types                  10
+#   pub modules                                 1
+#   pub types (struct/enum/trait/alias)         6
+#   pub consts/statics                          9
+#   free functions                              6
+#   inherent methods                           30
+#   enum variants                              16
+#   re-exports                                 23
+#   trait roster entries (type × trait)        21
+#   auto-trait-complete types                   4
 #   auto-trait exceptions                       1
 #
 # per-module pub lines:
-#   (root)                           90
-#   classify                         18
-#   color                             3
-#   decode                           66
-#   demosaic                          4
-#   dng_render                       24
+#   (root)                           91
 
-## items (195 lines)
+## items (91 lines)
 
 pub mod zenraw
-pub mod classify
-pub classify::FileFormat::AppleAmpf
-pub classify::FileFormat::AppleDng
-pub classify::FileFormat::Cr3
-pub classify::FileFormat::Dng
-pub classify::FileFormat::Jpeg
-pub classify::FileFormat::Orf
-pub classify::FileFormat::Raf
-pub classify::FileFormat::Rw2
-pub classify::FileFormat::TiffRaw
-pub classify::FileFormat::Unknown
-pub fn classify::FileFormat::has_gain_map(self) -> bool
-pub fn classify::FileFormat::is_apple(self) -> bool
-pub fn classify::FileFormat::is_raw(self) -> bool
-pub mod color
-pub fn color::apply_color_pipeline(&mut [f32], [f32; 4], [[f32; 3]; 4], dng_render::OutputPrimaries)
-pub fn color::apply_srgb_gamma(&mut [f32])
-pub fn color::f32_to_u8_srgb(&[f32]) -> alloc::vec::Vec<u8>
-pub mod decode
-pub decode::OutputMode::CameraRaw
-pub decode::OutputMode::Develop
-pub decode::OutputMode::Linear
-pub decode::OutputMode::LinearExtended
-pub decode::OutputPrimaries::Bt2020
-pub decode::OutputPrimaries::DisplayP3
-pub decode::OutputPrimaries::Srgb
-pub fn dng_render::OutputPrimaries::to_color_primaries(self) -> zenpixels::color::Primaries
-pub fn dng_render::OutputPrimaries::to_xyz_d50(&self) -> &[[f64; 3]; 3]
-pub decode::SensorLayout::Bayer
-pub decode::SensorLayout::LinearRaw
-pub decode::SensorLayout::Unknown
-pub decode::SensorLayout::XTrans
-pub decode::RawDecodeConfig::apply_crop: bool
-pub decode::RawDecodeConfig::apply_orientation: bool
-pub decode::RawDecodeConfig::demosaic: demosaic::DemosaicMethod
-pub decode::RawDecodeConfig::exposure_ev: f32
-pub decode::RawDecodeConfig::max_decode_bytes: u64
-pub decode::RawDecodeConfig::max_pixels: u64
-pub decode::RawDecodeConfig::output: decode::OutputMode
-pub decode::RawDecodeConfig::target: dng_render::OutputPrimaries
-pub decode::RawDecodeConfig::wb_override: core::option::Option<[f32; 3]>
-pub fn decode::RawDecodeConfig::new() -> Self
-pub fn decode::RawDecodeConfig::with_crop(self, bool) -> Self
-pub fn decode::RawDecodeConfig::with_demosaic(self, demosaic::DemosaicMethod) -> Self
-pub fn decode::RawDecodeConfig::with_exposure_ev(self, f32) -> Self
-pub fn decode::RawDecodeConfig::with_max_decode_bytes(self, u64) -> Self
-pub fn decode::RawDecodeConfig::with_max_pixels(self, u64) -> Self
-pub fn decode::RawDecodeConfig::with_orientation(self, bool) -> Self
-pub fn decode::RawDecodeConfig::with_output(self, decode::OutputMode) -> Self
-pub fn decode::RawDecodeConfig::with_target(self, dng_render::OutputPrimaries) -> Self
-pub fn decode::RawDecodeConfig::with_wb(self, [f32; 3]) -> Self
-pub decode::RawDecodeOutput::info: decode::RawInfo
-pub decode::RawDecodeOutput::pixels: zenpixels::buffer::PixelBuf
-pub decode::RawInfo::active_area: core::option::Option<[u32; 4]>
-pub decode::RawInfo::baseline_exposure: core::option::Option<f64>
-pub decode::RawInfo::bit_depth: core::option::Option<u8>
-pub decode::RawInfo::black_levels: [f32; 4]
-pub decode::RawInfo::cfa_pattern: alloc::string::String
-pub decode::RawInfo::color_matrix: [[f32; 3]; 4]
-pub decode::RawInfo::crop_rect: core::option::Option<[u32; 4]>
-pub decode::RawInfo::height: u32
-pub decode::RawInfo::is_dng: bool
-pub decode::RawInfo::make: alloc::string::String
-pub decode::RawInfo::model: alloc::string::String
-pub decode::RawInfo::orientation: u16
-pub decode::RawInfo::sensor_height: u32
-pub decode::RawInfo::sensor_layout: decode::SensorLayout
-pub decode::RawInfo::sensor_width: u32
-pub decode::RawInfo::wb_coeffs: [f32; 4]
-pub decode::RawInfo::white_levels: [f32; 4]
-pub decode::RawInfo::width: u32
-pub mod demosaic
-pub demosaic::DemosaicMethod::Bilinear
-pub demosaic::DemosaicMethod::MalvarHeCutler
-pub fn demosaic::demosaic_to_rgb_f32(&[f32], usize, usize, &rawloader::decoders::cfa::CFA, demosaic::DemosaicMethod) -> alloc::vec::Vec<f32>
-pub mod dng_render
-pub dng_render::OutputPrimaries::Bt2020
-pub dng_render::OutputPrimaries::DisplayP3
-pub dng_render::OutputPrimaries::Srgb
-pub fn dng_render::OutputPrimaries::to_color_primaries(self) -> zenpixels::color::Primaries
-pub fn dng_render::OutputPrimaries::to_xyz_d50(&self) -> &[[f64; 3]; 3]
-pub struct dng_render::DngPipeline
-pub dng_render::DngPipeline::analog_balance: [f64; 3]
-pub dng_render::DngPipeline::baseline_exposure: f64
-pub dng_render::DngPipeline::camera_to_output: [[f64; 3]; 3]
-pub dng_render::DngPipeline::height: u32
-pub dng_render::DngPipeline::output_primaries: dng_render::OutputPrimaries
-pub dng_render::DngPipeline::tone_curve: core::option::Option<alloc::vec::Vec<f32>>
-pub dng_render::DngPipeline::wb_mult: [f64; 3]
-pub dng_render::DngPipeline::width: u32
-pub fn dng_render::DngPipeline::from_raw_info(&decode::RawInfo, dng_render::OutputPrimaries) -> core::option::Option<Self>
-pub fn dng_render::DngPipeline::render(&self, &[f32]) -> core::result::Result<alloc::vec::Vec<u8>, whereat::at::At<RawError>>
-pub fn dng_render::DngPipeline::render_lum_preserving(&self, &[f32]) -> core::result::Result<alloc::vec::Vec<u8>, whereat::at::At<RawError>>
-pub fn dng_render::DngPipeline::with_default_tone_curve(self) -> Self
-pub fn dng_render::DngPipeline::with_tone_curve(self, &[f32]) -> Self
-#[non_exhaustive] pub enum DemosaicMethod [also: demosaic]
-pub DemosaicMethod::Bilinear
-pub DemosaicMethod::MalvarHeCutler
-#[non_exhaustive] pub enum FileFormat [also: classify]
-pub FileFormat::AppleAmpf
-pub FileFormat::AppleDng
-pub FileFormat::Cr3
-pub FileFormat::Dng
-pub FileFormat::Jpeg
-pub FileFormat::Orf
-pub FileFormat::Raf
-pub FileFormat::Rw2
-pub FileFormat::TiffRaw
-pub FileFormat::Unknown
-pub fn classify::FileFormat::has_gain_map(self) -> bool
-pub fn classify::FileFormat::is_apple(self) -> bool
-pub fn classify::FileFormat::is_raw(self) -> bool
-#[non_exhaustive] pub enum OutputMode [also: decode]
-pub OutputMode::CameraRaw
-pub OutputMode::Develop
-pub OutputMode::Linear
-pub OutputMode::LinearExtended
-pub enum OutputPrimaries [also: decode, dng_render]
-pub OutputPrimaries::Bt2020
-pub OutputPrimaries::DisplayP3
-pub OutputPrimaries::Srgb
-pub fn dng_render::OutputPrimaries::to_color_primaries(self) -> zenpixels::color::Primaries
-pub fn dng_render::OutputPrimaries::to_xyz_d50(&self) -> &[[f64; 3]; 3]
+pub use AllocPref
+pub use BuiltinCameraDb
+pub use CameraDb
+pub use CameraQuery
+pub use CameraSpec
+pub use CfaPattern
+pub use DcpProfile
+pub use DecodeLimits
+pub use DemosaicMethod
+pub use DenoiseConfig
+pub use DevelopConfig
+pub use FileFormat
+pub use HighlightMode
+pub use OutputMode
+pub use OutputPrimaries
+pub use RawData
+pub use RawImage
+pub use RawMetadata
+pub use SensorLayout
+pub use ToneCurveMode
+pub use classify
+pub use classify
+pub use parse_dcp
 #[non_exhaustive] pub enum RawError
-pub RawError::Buffer(zenpixels::buffer::BufferError)
-pub RawError::Dependency(alloc::string::String)
+pub RawError::Buffer(zenpixels::pixel_ops::BufferError)
 pub RawError::InvalidBuffer(alloc::string::String)
 pub RawError::InvalidParameters(alloc::string::String)
 pub RawError::Io(alloc::string::String)
@@ -173,74 +68,65 @@ pub RawLimitKind::InputSize
 pub RawLimitKind::Memory
 pub RawLimitKind::Pixels
 pub RawLimitKind::Width
-#[non_exhaustive] pub enum SensorLayout [also: decode]
-pub SensorLayout::Bayer
-pub SensorLayout::LinearRaw
-pub SensorLayout::Unknown
-pub SensorLayout::XTrans
-#[non_exhaustive] pub struct RawDecodeConfig [also: decode]
-pub RawDecodeConfig::apply_crop: bool
-pub RawDecodeConfig::apply_orientation: bool
-pub RawDecodeConfig::demosaic: demosaic::DemosaicMethod
-pub RawDecodeConfig::exposure_ev: f32
-pub RawDecodeConfig::max_decode_bytes: u64
-pub RawDecodeConfig::max_pixels: u64
-pub RawDecodeConfig::output: decode::OutputMode
-pub RawDecodeConfig::target: dng_render::OutputPrimaries
-pub RawDecodeConfig::wb_override: core::option::Option<[f32; 3]>
-pub fn decode::RawDecodeConfig::new() -> Self
-pub fn decode::RawDecodeConfig::with_crop(self, bool) -> Self
-pub fn decode::RawDecodeConfig::with_demosaic(self, demosaic::DemosaicMethod) -> Self
-pub fn decode::RawDecodeConfig::with_exposure_ev(self, f32) -> Self
-pub fn decode::RawDecodeConfig::with_max_decode_bytes(self, u64) -> Self
-pub fn decode::RawDecodeConfig::with_max_pixels(self, u64) -> Self
-pub fn decode::RawDecodeConfig::with_orientation(self, bool) -> Self
-pub fn decode::RawDecodeConfig::with_output(self, decode::OutputMode) -> Self
-pub fn decode::RawDecodeConfig::with_target(self, dng_render::OutputPrimaries) -> Self
-pub fn decode::RawDecodeConfig::with_wb(self, [f32; 3]) -> Self
-#[non_exhaustive] pub struct RawDecodeOutput [also: decode]
-pub RawDecodeOutput::info: decode::RawInfo
-pub RawDecodeOutput::pixels: zenpixels::buffer::PixelBuf
-#[non_exhaustive] pub struct RawInfo [also: decode]
-pub RawInfo::active_area: core::option::Option<[u32; 4]>
-pub RawInfo::baseline_exposure: core::option::Option<f64>
-pub RawInfo::bit_depth: core::option::Option<u8>
-pub RawInfo::black_levels: [f32; 4]
-pub RawInfo::cfa_pattern: alloc::string::String
-pub RawInfo::color_matrix: [[f32; 3]; 4]
-pub RawInfo::crop_rect: core::option::Option<[u32; 4]>
-pub RawInfo::height: u32
-pub RawInfo::is_dng: bool
-pub RawInfo::make: alloc::string::String
-pub RawInfo::model: alloc::string::String
-pub RawInfo::orientation: u16
-pub RawInfo::sensor_height: u32
-pub RawInfo::sensor_layout: decode::SensorLayout
-pub RawInfo::sensor_width: u32
-pub RawInfo::wb_coeffs: [f32; 4]
-pub RawInfo::white_levels: [f32; 4]
-pub RawInfo::width: u32
-pub fn classify(&[u8]) -> classify::FileFormat [also: classify]
-pub fn decode(&[u8], &decode::RawDecodeConfig, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<decode::RawDecodeOutput, whereat::at::At<RawError>>
+#[non_exhaustive] pub struct RawDecodeConfig
+pub fn RawDecodeConfig::develop_config(&self) -> &zenraw_develop::DevelopConfig
+pub fn RawDecodeConfig::limits(&self) -> &zenraw_parse::limits::DecodeLimits
+pub fn RawDecodeConfig::new() -> Self
+pub fn RawDecodeConfig::with_alloc_pref(self, zenraw_parse::error::AllocPref) -> Self
+pub fn RawDecodeConfig::with_baseline_exposure(self, bool) -> Self
+pub fn RawDecodeConfig::with_crop(self, bool) -> Self
+pub fn RawDecodeConfig::with_dcp(self, zenraw_cameras::dcp::DcpProfile) -> Self
+pub fn RawDecodeConfig::with_demosaic(self, zenraw_develop::demosaic::DemosaicMethod) -> Self
+pub fn RawDecodeConfig::with_denoise(self, zenraw_develop::denoise::DenoiseConfig) -> Self
+pub fn RawDecodeConfig::with_exposure_ev(self, f32) -> Self
+pub fn RawDecodeConfig::with_highlight_mode(self, zenraw_develop::highlight::HighlightMode) -> Self
+pub fn RawDecodeConfig::with_limits(self, zenraw_parse::limits::DecodeLimits) -> Self
+pub fn RawDecodeConfig::with_max_decode_bytes(self, u64) -> Self
+pub fn RawDecodeConfig::with_max_input_bytes(self, u64) -> Self
+pub fn RawDecodeConfig::with_max_pixels(self, u64) -> Self
+pub fn RawDecodeConfig::with_opcodes(self, bool) -> Self
+pub fn RawDecodeConfig::with_orientation(self, bool) -> Self
+pub fn RawDecodeConfig::with_output(self, zenraw_develop::OutputMode) -> Self
+pub fn RawDecodeConfig::with_target(self, zenraw_develop::color::OutputPrimaries) -> Self
+pub fn RawDecodeConfig::with_tone_curve(self, zenraw_develop::tone::ToneCurveMode) -> Self
+pub fn RawDecodeConfig::with_wb(self, [f32; 3]) -> Self
+pub struct RawDecodeOutput
+pub fn RawDecodeOutput::info(&self) -> &RawInfo
+pub fn RawDecodeOutput::into_parts(self) -> (zenpixels::pixel::buf::PixelBuf, RawInfo)
+pub fn RawDecodeOutput::into_pixels(self) -> zenpixels::pixel::buf::PixelBuf
+pub fn RawDecodeOutput::pixels(&self) -> &zenpixels::pixel::buf::PixelBuf
+#[non_exhaustive] pub struct RawInfo
+pub const fn RawInfo::baseline_exposure(&self) -> f64
+pub const fn RawInfo::bit_depth(&self) -> core::option::Option<u8>
+pub fn RawInfo::cfa_pattern(&self) -> &str
+pub const fn RawInfo::height(&self) -> u32
+pub const fn RawInfo::is_dng(&self) -> bool
+pub fn RawInfo::make(&self) -> &str
+pub fn RawInfo::model(&self) -> &str
+pub fn RawInfo::noise_profile(&self) -> &[(f64, f64)]
+pub const fn RawInfo::orientation(&self) -> u16
+pub const fn RawInfo::sensor_height(&self) -> u32
+pub const fn RawInfo::sensor_layout(&self) -> zenraw_parse::dng::SensorLayout
+pub const fn RawInfo::sensor_width(&self) -> u32
+pub const fn RawInfo::width(&self) -> u32
+pub fn RawInfo::xmp(&self) -> core::option::Option<&str>
+pub fn decode(&[u8], &RawDecodeConfig, core::option::Option<&dyn how_far::pulse::Pulse>) -> Result<RawDecodeOutput>
+pub fn decode_with_db(&[u8], &RawDecodeConfig, &dyn zenraw_cameras::CameraDb, core::option::Option<&dyn how_far::pulse::Pulse>) -> Result<RawDecodeOutput>
 pub fn is_raw_file(&[u8]) -> bool
-pub fn probe(&[u8], core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<decode::RawInfo, whereat::at::At<RawError>>
+pub fn parse_raw(&[u8], &zenraw_parse::limits::DecodeLimits, core::option::Option<&dyn how_far::pulse::Pulse>) -> Result<zenraw_parse::dng::RawImage>
+pub fn probe(&[u8], core::option::Option<&dyn how_far::pulse::Pulse>) -> Result<RawInfo>
+pub fn probe_with_limits(&[u8], &zenraw_parse::limits::DecodeLimits, core::option::Option<&dyn how_far::pulse::Pulse>) -> Result<RawInfo>
 pub type Result<T> = core::result::Result<T, whereat::at::At<RawError>>
 
-## trait impls (11 types)
+## trait impls (5 types)
 
-RawError: Debug, Display, Error, From<enough::reason::StopReason>, From<rawloader::RawLoaderError>, From<zenpixels::buffer::BufferError>
+RawDecodeConfig: Clone, Debug, Default
+RawDecodeOutput: Debug
+RawError: Debug, Display, Error, From<enough::reason::StopReason>, From<zenpixels::pixel_ops::BufferError>, From<zenraw_develop::error::DevelopError>, From<zenraw_parse::error::ParseError>, enough::reason::AsStopReason
+RawInfo: Clone, Debug
 RawLimitKind: Clone, Copy, Debug, Display, Eq, Hash, PartialEq
-classify::FileFormat: Clone, Copy, Debug, Default, Display, Eq, Hash, PartialEq
-decode::OutputMode: Clone, Copy, Debug, Default, Eq, PartialEq
-decode::RawDecodeConfig: Clone, Debug, Default
-decode::RawDecodeOutput: Debug
-decode::RawInfo: Clone, Debug
-decode::SensorLayout: Clone, Copy, Debug, Default, Eq, PartialEq
-demosaic::DemosaicMethod: Clone, Copy, Debug, Default, Eq, PartialEq
-dng_render::DngPipeline: Clone, Debug
-dng_render::OutputPrimaries: Clone, Copy, Debug, Default, Eq, PartialEq
 
 ## auto traits
 
-10 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
-decode::RawDecodeOutput: !RefUnwindSafe !UnwindSafe
+4 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
+RawDecodeOutput: !RefUnwindSafe !UnwindSafe

@@ -1,0 +1,1039 @@
+# zenraw-parse public API — supported surface (default features)
+# (regenerated on every `cargo test` by zenutils-apidoc; ZEN_API_DOC=check verifies, =off skips).
+# Encodings: crate-name prefix stripped; auto traits collapse to a
+# count + exceptions; trait impls collapse to one roster line per
+# type (method signatures live at the trait definition); blanket
+# impls omitted; re-export duplicates annotated `[also: path]`.
+# DO NOT EDIT BY HAND — commit regenerated changes with the code.
+#
+# files: zenraw-parse.txt 985 lines (supported surface) | zenraw-parse.features.txt 0 added (features: deflate,jpeg,jxl,nikon-he,std) | zenraw-parse.internal.txt 19 lines (19 hidden + 0 excluded-feature)
+
+## summary
+#
+#   pub modules                                22
+#   pub types (struct/enum/trait/alias)        67
+#   pub consts/statics                        261
+#   free functions                             68
+#   inherent methods                          108
+#   struct fields                             374
+#   enum variants                             122
+#   trait roster entries (type × trait)       128
+#   auto-trait-complete types                  36
+#
+# per-module pub lines:
+#   (root)                          334
+#   apple                            22
+#   arw                               2
+#   classify                         16
+#   cr2                               2
+#   dng                             112
+#   error                            23
+#   exif                             32
+#   limits                           43
+#   ljpeg                            14
+#   makernote                        58
+#   nef                               2
+#   opcodes                          75
+#   orf                               2
+#   pef                               2
+#   raf                               2
+#   rw2                               2
+#   tags                            215
+#   tiff                             54
+#   tiff_ep                           2
+#   unpack                            5
+#   xmp                               3
+
+## items (948 lines)
+
+pub mod zenraw_parse
+pub mod apple
+pub apple::GainMapInfo::alternate_headroom: core::option::Option<f64>
+pub apple::GainMapInfo::base_headroom: core::option::Option<f64>
+pub apple::GainMapInfo::base_rendition_is_hdr: core::option::Option<bool>
+pub apple::GainMapInfo::gain_map_max: core::option::Option<f64>
+pub apple::GainMapInfo::gain_map_min: core::option::Option<f64>
+pub apple::GainMapInfo::gamma: core::option::Option<f64>
+pub apple::GainMapInfo::headroom: core::option::Option<f64>
+pub apple::GainMapInfo::height: u32
+pub apple::GainMapInfo::jpeg_data: alloc::vec::Vec<u8>
+pub apple::GainMapInfo::offset_hdr: core::option::Option<f64>
+pub apple::GainMapInfo::offset_sdr: core::option::Option<f64>
+pub apple::GainMapInfo::version: core::option::Option<u32>
+pub apple::GainMapInfo::width: u32
+pub const fn apple::ProfileGainTableMap::map_input_weights(&self) -> [f32; 5] [also: (root)]
+pub const fn apple::ProfileGainTableMap::map_origin_h(&self) -> f64 [also: (root)]
+pub const fn apple::ProfileGainTableMap::map_origin_v(&self) -> f64 [also: (root)]
+pub const fn apple::ProfileGainTableMap::map_points_h(&self) -> u32 [also: (root)]
+pub const fn apple::ProfileGainTableMap::map_points_n(&self) -> u32 [also: (root)]
+pub const fn apple::ProfileGainTableMap::map_points_v(&self) -> u32 [also: (root)]
+pub const fn apple::ProfileGainTableMap::map_spacing_h(&self) -> f64 [also: (root)]
+pub const fn apple::ProfileGainTableMap::map_spacing_v(&self) -> f64 [also: (root)]
+pub fn apple::ProfileGainTableMap::parse(&[u8], error::AllocPref) -> error::Result<Self>
+pub fn apple::ProfileGainTableMap::sample_gain(&self, f64, f64, f32, f32, f32) -> f32
+pub fn apple::ProfileGainTableMap::table(&self) -> &[f32]
+pub mod arw
+pub mod classify
+pub classify::FileFormat::AppleAmpf
+pub classify::FileFormat::AppleDng
+pub classify::FileFormat::Arw
+pub classify::FileFormat::Cr2
+pub classify::FileFormat::Cr3
+pub classify::FileFormat::Dng
+pub classify::FileFormat::Jpeg
+pub classify::FileFormat::Nef
+pub classify::FileFormat::Orf
+pub classify::FileFormat::Pef
+pub classify::FileFormat::Raf
+pub classify::FileFormat::Rw2
+pub classify::FileFormat::TiffRaw
+pub classify::FileFormat::Unknown
+pub const fn classify::FileFormat::has_gain_map(self) -> bool [also: (root)]
+pub const fn classify::FileFormat::is_apple(self) -> bool [also: (root)]
+pub const fn classify::FileFormat::is_raw(self) -> bool [also: (root)]
+pub mod cr2
+pub mod dng
+pub dng::RawData::F32(alloc::vec::Vec<f32>)
+pub dng::RawData::U16(alloc::vec::Vec<u16>)
+pub fn dng::RawData::is_empty(&self) -> bool
+pub fn dng::RawData::len(&self) -> usize
+pub dng::SensorLayout::Bayer
+pub dng::SensorLayout::LinearRaw
+pub dng::SensorLayout::Monochrome
+pub dng::SensorLayout::OtherCfa
+pub dng::SensorLayout::XTrans
+pub dng::BlackLevelSpec::delta_h: alloc::vec::Vec<f64>
+pub dng::BlackLevelSpec::delta_v: alloc::vec::Vec<f64>
+pub dng::BlackLevelSpec::levels: alloc::vec::Vec<f64>
+pub dng::BlackLevelSpec::repeat_dim: [usize; 2]
+pub fn dng::CfaPattern::color_at(&self, usize, usize) -> u8
+pub fn dng::CfaPattern::colors(&self) -> &[u8]
+pub const fn dng::CfaPattern::height(&self) -> usize [also: (root)]
+pub fn dng::CfaPattern::is_bayer(&self) -> bool
+pub fn dng::CfaPattern::is_xtrans(&self) -> bool
+pub fn dng::CfaPattern::new(usize, usize, alloc::vec::Vec<u8>) -> error::Result<Self>
+pub fn dng::CfaPattern::rggb() -> Self
+pub fn dng::CfaPattern::to_pattern_string(&self) -> alloc::string::String
+pub const fn dng::CfaPattern::width(&self) -> usize [also: (root)]
+pub dng::DngColorProfile::analog_balance: [f64; 3]
+pub dng::DngColorProfile::anti_alias_strength: f64
+pub dng::DngColorProfile::as_shot_neutral: core::option::Option<[f64; 3]>
+pub dng::DngColorProfile::as_shot_white_xy: core::option::Option<[f64; 2]>
+pub dng::DngColorProfile::baseline_exposure: f64
+pub dng::DngColorProfile::baseline_noise: f64
+pub dng::DngColorProfile::baseline_sharpness: f64
+pub dng::DngColorProfile::bayer_green_split: u32
+pub dng::DngColorProfile::calibration_illuminant_1: core::option::Option<u16>
+pub dng::DngColorProfile::calibration_illuminant_2: core::option::Option<u16>
+pub dng::DngColorProfile::calibration_illuminant_3: core::option::Option<u16>
+pub dng::DngColorProfile::camera_calibration_1: core::option::Option<dng::Mat3>
+pub dng::DngColorProfile::camera_calibration_2: core::option::Option<dng::Mat3>
+pub dng::DngColorProfile::camera_calibration_3: core::option::Option<dng::Mat3>
+pub dng::DngColorProfile::color_matrix_1: core::option::Option<dng::Mat3>
+pub dng::DngColorProfile::color_matrix_2: core::option::Option<dng::Mat3>
+pub dng::DngColorProfile::color_matrix_3: core::option::Option<dng::Mat3>
+pub dng::DngColorProfile::forward_matrix_1: core::option::Option<dng::Mat3>
+pub dng::DngColorProfile::forward_matrix_2: core::option::Option<dng::Mat3>
+pub dng::DngColorProfile::forward_matrix_3: core::option::Option<dng::Mat3>
+pub dng::DngColorProfile::gain_table_map: core::option::Option<apple::ProfileGainTableMap>
+pub dng::DngColorProfile::hue_sat_map_1: core::option::Option<dng::HueSatMap>
+pub dng::DngColorProfile::hue_sat_map_2: core::option::Option<dng::HueSatMap>
+pub dng::DngColorProfile::hue_sat_map_encoding: u32
+pub dng::DngColorProfile::linear_response_limit: f64
+pub dng::DngColorProfile::look_table: core::option::Option<dng::HueSatMap>
+pub dng::DngColorProfile::noise_profile: alloc::vec::Vec<(f64, f64)>
+pub dng::DngColorProfile::profile_name: core::option::Option<alloc::string::String>
+pub dng::DngColorProfile::profile_tone_curve: core::option::Option<alloc::vec::Vec<f32>>
+pub dng::HueSatMap::data: alloc::vec::Vec<f32>
+pub dng::HueSatMap::hue_divs: u32
+pub dng::HueSatMap::sat_divs: u32
+pub dng::HueSatMap::val_divs: u32
+pub dng::RawImage::data: dng::RawData
+pub dng::RawImage::metadata: dng::RawMetadata
+pub dng::RawMetadata::active_area: [u32; 4]
+pub dng::RawMetadata::bits_per_sample: u16
+pub dng::RawMetadata::black_level: dng::BlackLevelSpec
+pub dng::RawMetadata::cfa: core::option::Option<dng::CfaPattern>
+pub dng::RawMetadata::color_profile: dng::DngColorProfile
+pub dng::RawMetadata::compression: u16
+pub dng::RawMetadata::default_crop_origin: [f64; 2]
+pub dng::RawMetadata::default_crop_size: [f64; 2]
+pub dng::RawMetadata::default_scale: [f64; 2]
+pub dng::RawMetadata::dng_version: core::option::Option<[u8; 4]>
+pub dng::RawMetadata::height: u32
+pub dng::RawMetadata::is_tiled: bool
+pub dng::RawMetadata::linearization_table: core::option::Option<alloc::vec::Vec<u16>>
+pub dng::RawMetadata::make: alloc::string::String
+pub dng::RawMetadata::masked_areas: alloc::vec::Vec<[u32; 4]>
+pub dng::RawMetadata::model: alloc::string::String
+pub dng::RawMetadata::opcode_list_1: alloc::vec::Vec<opcodes::OpcodeEntry>
+pub dng::RawMetadata::opcode_list_2: alloc::vec::Vec<opcodes::OpcodeEntry>
+pub dng::RawMetadata::opcode_list_3: alloc::vec::Vec<opcodes::OpcodeEntry>
+pub dng::RawMetadata::orientation: u16
+pub dng::RawMetadata::photometric: u16
+pub dng::RawMetadata::planar_configuration: u16
+pub dng::RawMetadata::predictor: u16
+pub dng::RawMetadata::sample_format: u16
+pub dng::RawMetadata::samples_per_pixel: u16
+pub dng::RawMetadata::sensor_layout: dng::SensorLayout
+pub dng::RawMetadata::strip_or_tile_count: usize
+pub dng::RawMetadata::tile_height: u32
+pub dng::RawMetadata::tile_width: u32
+pub dng::RawMetadata::unique_camera_model: alloc::string::String
+pub dng::RawMetadata::white_level: alloc::vec::Vec<f64>
+pub dng::RawMetadata::width: u32
+pub dng::RawMetadata::xmp: core::option::Option<alloc::string::String>
+pub fn dng::RawMetadata::cropped_dimensions(&self) -> (u32, u32)
+pub fn dng::RawMetadata::estimated_parse_memory_bytes(&self) -> u64
+pub mod error
+pub error::AllocPref::CodecDefault
+pub error::AllocPref::Fallible
+pub error::AllocPref::Infallible
+pub fn error::AllocPref::is_fallible(self, bool) -> bool
+pub error::LimitKind::Dimension
+pub error::LimitKind::InputBytes
+pub error::LimitKind::Memory
+pub error::LimitKind::Pixels
+pub error::LimitKind::Structure
+pub error::ParseError::LimitExceeded(error::LimitKind, alloc::string::String)
+pub error::ParseError::Malformed(alloc::string::String)
+pub error::ParseError::OutOfMemory(alloc::string::String)
+pub error::ParseError::Stopped(enough::reason::StopReason)
+pub error::ParseError::UnexpectedEof(alloc::string::String)
+pub error::ParseError::UnsupportedFeature(alloc::string::String)
+pub error::ParseError::UnsupportedType(alloc::string::String)
+pub fn error::alloc_zeroed<T: bytemuck::zeroable::Zeroable>(error::AllocPref, bool, usize) -> error::Result<alloc::vec::Vec<T>>
+pub fn error::vec_with_capacity<T>(error::AllocPref, bool, usize) -> error::Result<alloc::vec::Vec<T>>
+pub mod exif
+#[non_exhaustive] pub struct exif::ExifMetadata
+pub exif::ExifMetadata::analog_balance: core::option::Option<alloc::vec::Vec<f64>>
+pub exif::ExifMetadata::as_shot_neutral: core::option::Option<alloc::vec::Vec<f64>>
+pub exif::ExifMetadata::as_shot_white_xy: core::option::Option<(f64, f64)>
+pub exif::ExifMetadata::baseline_exposure: core::option::Option<f64>
+pub exif::ExifMetadata::bits_per_sample: core::option::Option<u16>
+pub exif::ExifMetadata::calibration_illuminant_1: core::option::Option<u16>
+pub exif::ExifMetadata::calibration_illuminant_2: core::option::Option<u16>
+pub exif::ExifMetadata::color_matrix_1: core::option::Option<alloc::vec::Vec<f64>>
+pub exif::ExifMetadata::color_matrix_2: core::option::Option<alloc::vec::Vec<f64>>
+pub exif::ExifMetadata::date_time: core::option::Option<alloc::string::String>
+pub exif::ExifMetadata::dng_version: core::option::Option<[u8; 4]>
+pub exif::ExifMetadata::exposure_time: core::option::Option<(u32, u32)>
+pub exif::ExifMetadata::f_number: core::option::Option<(u32, u32)>
+pub exif::ExifMetadata::focal_length: core::option::Option<(u32, u32)>
+pub exif::ExifMetadata::forward_matrix_1: core::option::Option<alloc::vec::Vec<f64>>
+pub exif::ExifMetadata::forward_matrix_2: core::option::Option<alloc::vec::Vec<f64>>
+pub exif::ExifMetadata::gps_altitude: core::option::Option<f64>
+pub exif::ExifMetadata::gps_latitude: core::option::Option<f64>
+pub exif::ExifMetadata::gps_longitude: core::option::Option<f64>
+pub exif::ExifMetadata::height: core::option::Option<u32>
+pub exif::ExifMetadata::iso: core::option::Option<u32>
+pub exif::ExifMetadata::lens_model: core::option::Option<alloc::string::String>
+pub exif::ExifMetadata::make: core::option::Option<alloc::string::String>
+pub exif::ExifMetadata::model: core::option::Option<alloc::string::String>
+pub exif::ExifMetadata::orientation: core::option::Option<u16>
+pub exif::ExifMetadata::software: core::option::Option<alloc::string::String>
+pub exif::ExifMetadata::unique_camera_model: core::option::Option<alloc::string::String>
+pub exif::ExifMetadata::width: core::option::Option<u32>
+pub fn exif::extract_dng_preview(&[u8]) -> core::option::Option<alloc::vec::Vec<u8>>
+pub fn exif::is_ampf(&[u8]) -> bool
+pub fn exif::read_metadata(&[u8]) -> core::option::Option<exif::ExifMetadata>
+pub mod limits
+pub fn limits::DecodeLimits::alloc_pref(&self) -> error::AllocPref
+pub fn limits::DecodeLimits::check_image_allocation(&self, u32, u32, u32, u64) -> error::Result<usize>
+pub fn limits::DecodeLimits::check_input_len(&self, usize) -> error::Result<()>
+pub fn limits::DecodeLimits::max_dimension(&self) -> u32
+pub fn limits::DecodeLimits::max_ifd_count(&self) -> usize
+pub fn limits::DecodeLimits::max_ifd_depth(&self) -> usize
+pub fn limits::DecodeLimits::max_ifd_entries(&self) -> usize
+pub fn limits::DecodeLimits::max_input_bytes(&self) -> u64
+pub fn limits::DecodeLimits::max_memory_bytes(&self) -> u64
+pub fn limits::DecodeLimits::max_pixels(&self) -> u64
+pub fn limits::DecodeLimits::max_tiles(&self) -> usize
+pub fn limits::DecodeLimits::new() -> Self
+pub fn limits::DecodeLimits::with_alloc_pref(self, error::AllocPref) -> Self
+pub fn limits::DecodeLimits::with_max_dimension(self, u32) -> Self
+pub fn limits::DecodeLimits::with_max_ifd_count(self, usize) -> Self
+pub fn limits::DecodeLimits::with_max_ifd_depth(self, usize) -> Self
+pub fn limits::DecodeLimits::with_max_ifd_entries(self, usize) -> Self
+pub fn limits::DecodeLimits::with_max_input_bytes(self, u64) -> Self
+pub fn limits::DecodeLimits::with_max_memory_bytes(self, u64) -> Self
+pub fn limits::DecodeLimits::with_max_pixels(self, u64) -> Self
+pub fn limits::DecodeLimits::with_max_tiles(self, usize) -> Self
+pub mod ljpeg
+pub ljpeg::LjpegHeader::components: alloc::vec::Vec<(u8, usize, usize)>
+pub ljpeg::LjpegHeader::height: usize
+pub ljpeg::LjpegHeader::precision: u8
+pub ljpeg::LjpegHeader::width: usize
+pub ljpeg::LjpegImage::components: usize
+pub ljpeg::LjpegImage::height: usize
+pub ljpeg::LjpegImage::precision: u8
+pub ljpeg::LjpegImage::row_samples: usize
+pub ljpeg::LjpegImage::samples: alloc::vec::Vec<u16>
+pub ljpeg::LjpegImage::width: usize
+pub mod makernote
+pub struct makernote::CanonMakerNote
+pub makernote::CanonMakerNote::black_levels: core::option::Option<[f64; 4]>
+pub makernote::CanonMakerNote::color_data_version: core::option::Option<u16>
+pub makernote::CanonMakerNote::sensor_active_area: core::option::Option<[u32; 4]>
+pub makernote::CanonMakerNote::sensor_height: core::option::Option<u32>
+pub makernote::CanonMakerNote::sensor_width: core::option::Option<u32>
+pub makernote::CanonMakerNote::sraw_wb: core::option::Option<[f64; 4]>
+pub makernote::CanonMakerNote::wb_rggb: core::option::Option<[f64; 4]>
+pub makernote::CanonMakerNote::white_level: core::option::Option<f64>
+pub struct makernote::LeafPktsMetadata
+pub makernote::LeafPktsMetadata::as_shot_neutral: core::option::Option<[f64; 3]>
+pub makernote::LeafPktsMetadata::cfa: core::option::Option<dng::CfaPattern>
+pub makernote::LeafPktsMetadata::color_matrix: core::option::Option<dng::Mat3>
+pub makernote::LeafPktsMetadata::make: core::option::Option<alloc::string::String>
+pub makernote::LeafPktsMetadata::model: core::option::Option<alloc::string::String>
+pub makernote::LeafPktsMetadata::orientation: core::option::Option<u16>
+pub struct makernote::NikonMakerNote
+pub makernote::NikonMakerNote::black_level: core::option::Option<[f64; 4]>
+pub makernote::NikonMakerNote::byte_order: tiff::ByteOrder
+pub makernote::NikonMakerNote::crop_hi_speed: core::option::Option<[u32; 4]>
+pub makernote::NikonMakerNote::linearization_table: core::option::Option<alloc::vec::Vec<u8>>
+pub makernote::NikonMakerNote::nef_compression: core::option::Option<u16>
+pub makernote::NikonMakerNote::wb_rb_levels: core::option::Option<[f64; 4]>
+pub struct makernote::OlympusMakerNote
+pub makernote::OlympusMakerNote::black_level: core::option::Option<[f64; 4]>
+pub makernote::OlympusMakerNote::color_matrix_srgb: core::option::Option<dng::Mat3>
+pub makernote::OlympusMakerNote::crop: core::option::Option<[u32; 4]>
+pub makernote::OlympusMakerNote::valid_bits: core::option::Option<u16>
+pub makernote::OlympusMakerNote::wb_rb_levels: core::option::Option<[f64; 4]>
+pub makernote::OlympusMakerNote::white_level: core::option::Option<f64>
+pub struct makernote::PentaxMakerNote
+pub makernote::PentaxMakerNote::black_point: core::option::Option<[f64; 4]>
+pub makernote::PentaxMakerNote::huffman_table: core::option::Option<alloc::vec::Vec<u8>>
+pub makernote::PentaxMakerNote::raw_border: core::option::Option<[u32; 2]>
+pub makernote::PentaxMakerNote::raw_size: core::option::Option<[u32; 2]>
+pub makernote::PentaxMakerNote::white_level: core::option::Option<f64>
+pub makernote::PentaxMakerNote::white_point: core::option::Option<[f64; 4]>
+pub struct makernote::SonyMetadata
+pub makernote::SonyMetadata::mrw: core::option::Option<makernote::SonyMrwMetadata>
+pub makernote::SonyMetadata::sr2: core::option::Option<makernote::SonySr2Metadata>
+pub struct makernote::SonyMrwMetadata
+pub makernote::SonyMrwMetadata::ccd_height: u32
+pub makernote::SonyMrwMetadata::ccd_width: u32
+pub makernote::SonyMrwMetadata::image_height: u32
+pub makernote::SonyMrwMetadata::image_width: u32
+pub makernote::SonyMrwMetadata::pixel_size: u16
+pub makernote::SonyMrwMetadata::wb_rggb: core::option::Option<[f64; 4]>
+pub struct makernote::SonySr2Metadata
+pub makernote::SonySr2Metadata::black_level: core::option::Option<[f64; 4]>
+pub makernote::SonySr2Metadata::color_matrix_srgb: core::option::Option<dng::Mat3>
+pub makernote::SonySr2Metadata::wb_rggb: core::option::Option<[f64; 4]>
+pub makernote::SonySr2Metadata::white_level: core::option::Option<f64>
+pub fn makernote::parse_canon_makernote(&[u8], &tiff::TiffFile, &limits::DecodeLimits) -> core::option::Option<makernote::CanonMakerNote>
+pub fn makernote::parse_leaf_pkts(&[u8]) -> makernote::LeafPktsMetadata
+pub fn makernote::parse_nikon_makernote(&[u8], &tiff::TiffFile, &limits::DecodeLimits) -> core::option::Option<makernote::NikonMakerNote>
+pub fn makernote::parse_olympus_makernote(&[u8], &tiff::TiffFile, &limits::DecodeLimits) -> core::option::Option<makernote::OlympusMakerNote>
+pub fn makernote::parse_pentax_makernote(&[u8], &tiff::TiffFile, &limits::DecodeLimits) -> core::option::Option<makernote::PentaxMakerNote>
+pub fn makernote::parse_sony_metadata(&[u8], &tiff::TiffFile, &limits::DecodeLimits) -> core::option::Option<makernote::SonyMetadata>
+pub mod nef
+pub mod opcodes
+pub opcodes::DngOpcode::DeltaPerColumn
+pub opcodes::DngOpcode::DeltaPerColumn::area: opcodes::AreaSpec
+pub opcodes::DngOpcode::DeltaPerColumn::deltas: alloc::vec::Vec<f32>
+pub opcodes::DngOpcode::DeltaPerRow
+pub opcodes::DngOpcode::DeltaPerRow::area: opcodes::AreaSpec
+pub opcodes::DngOpcode::DeltaPerRow::deltas: alloc::vec::Vec<f32>
+pub opcodes::DngOpcode::FixBadPixelsConstant
+pub opcodes::DngOpcode::FixBadPixelsConstant::bayer_phase: u32
+pub opcodes::DngOpcode::FixBadPixelsConstant::constant: u32
+pub opcodes::DngOpcode::FixBadPixelsList
+pub opcodes::DngOpcode::FixBadPixelsList::bad_points: alloc::vec::Vec<(u32, u32)>
+pub opcodes::DngOpcode::FixBadPixelsList::bad_rects: alloc::vec::Vec<[u32; 4]>
+pub opcodes::DngOpcode::FixBadPixelsList::bayer_phase: u32
+pub opcodes::DngOpcode::FixVignetteRadial
+pub opcodes::DngOpcode::FixVignetteRadial::center_x: f64
+pub opcodes::DngOpcode::FixVignetteRadial::center_y: f64
+pub opcodes::DngOpcode::FixVignetteRadial::coeffs: [f64; 5]
+pub opcodes::DngOpcode::GainMap
+pub opcodes::DngOpcode::GainMap::area: opcodes::AreaSpec
+pub opcodes::DngOpcode::GainMap::gains: alloc::vec::Vec<f32>
+pub opcodes::DngOpcode::GainMap::map_origin_h: f64
+pub opcodes::DngOpcode::GainMap::map_origin_v: f64
+pub opcodes::DngOpcode::GainMap::map_planes: u32
+pub opcodes::DngOpcode::GainMap::map_points_h: u32
+pub opcodes::DngOpcode::GainMap::map_points_v: u32
+pub opcodes::DngOpcode::GainMap::map_spacing_h: f64
+pub opcodes::DngOpcode::GainMap::map_spacing_v: f64
+pub opcodes::DngOpcode::MapPolynomial
+pub opcodes::DngOpcode::MapPolynomial::area: opcodes::AreaSpec
+pub opcodes::DngOpcode::MapPolynomial::coeffs: alloc::vec::Vec<f64>
+pub opcodes::DngOpcode::MapTable
+pub opcodes::DngOpcode::MapTable::area: opcodes::AreaSpec
+pub opcodes::DngOpcode::MapTable::table: alloc::vec::Vec<u16>
+pub opcodes::DngOpcode::ScalePerColumn
+pub opcodes::DngOpcode::ScalePerColumn::area: opcodes::AreaSpec
+pub opcodes::DngOpcode::ScalePerColumn::scales: alloc::vec::Vec<f32>
+pub opcodes::DngOpcode::ScalePerRow
+pub opcodes::DngOpcode::ScalePerRow::area: opcodes::AreaSpec
+pub opcodes::DngOpcode::ScalePerRow::scales: alloc::vec::Vec<f32>
+pub opcodes::DngOpcode::TrimBounds
+pub opcodes::DngOpcode::TrimBounds::bottom: u32
+pub opcodes::DngOpcode::TrimBounds::left: u32
+pub opcodes::DngOpcode::TrimBounds::right: u32
+pub opcodes::DngOpcode::TrimBounds::top: u32
+pub opcodes::DngOpcode::Unknown
+pub opcodes::DngOpcode::Unknown::flags: u32
+pub opcodes::DngOpcode::Unknown::id: u32
+pub opcodes::DngOpcode::Unknown::version: [u8; 4]
+pub opcodes::DngOpcode::WarpFisheye
+pub opcodes::DngOpcode::WarpFisheye::center_x: f64
+pub opcodes::DngOpcode::WarpFisheye::center_y: f64
+pub opcodes::DngOpcode::WarpFisheye::planes: alloc::vec::Vec<[f64; 4]>
+pub opcodes::DngOpcode::WarpRectilinear
+pub opcodes::DngOpcode::WarpRectilinear::center_x: f64
+pub opcodes::DngOpcode::WarpRectilinear::center_y: f64
+pub opcodes::DngOpcode::WarpRectilinear::planes: alloc::vec::Vec<opcodes::WarpRectilinearPlane>
+pub opcodes::AreaSpec::bottom: u32
+pub opcodes::AreaSpec::col_pitch: u32
+pub opcodes::AreaSpec::left: u32
+pub opcodes::AreaSpec::plane: u32
+pub opcodes::AreaSpec::planes: u32
+pub opcodes::AreaSpec::right: u32
+pub opcodes::AreaSpec::row_pitch: u32
+pub opcodes::AreaSpec::top: u32
+pub opcodes::OpcodeEntry::dng_version: [u8; 4]
+pub opcodes::OpcodeEntry::flags: u32
+pub opcodes::OpcodeEntry::id: u32
+pub opcodes::OpcodeEntry::opcode: opcodes::DngOpcode
+pub const fn opcodes::OpcodeEntry::is_optional(&self) -> bool [also: (root)]
+pub opcodes::WarpRectilinearPlane::radial: [f64; 4]
+pub opcodes::WarpRectilinearPlane::tangential: [f64; 2]
+pub mod orf
+pub mod pef
+pub mod raf
+pub const fn raf::standard_xtrans_pattern() -> &'static [u8; 36]
+pub mod rw2
+pub mod tags
+pub const tags::ACTIVE_AREA: u16
+pub const tags::ANALOG_BALANCE: u16
+pub const tags::ANTI_ALIAS_STRENGTH: u16
+pub const tags::AS_SHOT_NEUTRAL: u16
+pub const tags::AS_SHOT_WHITE_XY: u16
+pub const tags::BASELINE_EXPOSURE: u16
+pub const tags::BASELINE_EXPOSURE_OFFSET: u16
+pub const tags::BASELINE_NOISE: u16
+pub const tags::BASELINE_SHARPNESS: u16
+pub const tags::BAYER_GREEN_SPLIT: u16
+pub const tags::BEST_QUALITY_SCALE: u16
+pub const tags::BITS_PER_SAMPLE: u16
+pub const tags::BLACK_LEVEL: u16
+pub const tags::BLACK_LEVEL_DELTA_H: u16
+pub const tags::BLACK_LEVEL_DELTA_V: u16
+pub const tags::BLACK_LEVEL_REPEAT_DIM: u16
+pub const tags::CALIBRATION_ILLUMINANT_1: u16
+pub const tags::CALIBRATION_ILLUMINANT_2: u16
+pub const tags::CALIBRATION_ILLUMINANT_3: u16
+pub const tags::CAMERA_CALIBRATION_1: u16
+pub const tags::CAMERA_CALIBRATION_2: u16
+pub const tags::CAMERA_CALIBRATION_3: u16
+pub const tags::CANON_MK_ASPECT_INFO: u16
+pub const tags::CANON_MK_CAMERA_SETTINGS: u16
+pub const tags::CANON_MK_COLOR_DATA: u16
+pub const tags::CANON_MK_SENSOR_INFO: u16
+pub const tags::CANON_MK_SHOT_INFO: u16
+pub const tags::CFA_LAYOUT: u16
+pub const tags::CFA_PATTERN: u16
+pub const tags::CFA_PLANE_COLOR: u16
+pub const tags::CFA_REPEAT_PATTERN_DIM: u16
+pub const tags::COLOR_MATRIX_1: u16
+pub const tags::COLOR_MATRIX_2: u16
+pub const tags::COLOR_MATRIX_3: u16
+pub const tags::COMPRESSION: u16
+pub const tags::COMPRESSION_DEFLATE: u16
+pub const tags::COMPRESSION_FUJI_IS: u16
+pub const tags::COMPRESSION_JPEG: u16
+pub const tags::COMPRESSION_JXL: u16
+pub const tags::COMPRESSION_LEAF_KODAK_JPEG: u16
+pub const tags::COMPRESSION_LOSSY_JPEG: u16
+pub const tags::COMPRESSION_NIKON_HE: u16
+pub const tags::COMPRESSION_NIKON_NEF: u16
+pub const tags::COMPRESSION_OLD_DEFLATE: u16
+pub const tags::COMPRESSION_OLD_JPEG: u16
+pub const tags::COMPRESSION_PACKBITS: u16
+pub const tags::COMPRESSION_PENTAX_HUFFMAN: u16
+pub const tags::COMPRESSION_SONY_ARW2: u16
+pub const tags::COMPRESSION_UNCOMPRESSED: u16
+pub const tags::CR2_RAW_IFD_FLAG: u16
+pub const tags::CR2_SLICE: u16
+pub const tags::CR2_SRAW_TYPE: u16
+pub const tags::DEFAULT_CROP_ORIGIN: u16
+pub const tags::DEFAULT_CROP_SIZE: u16
+pub const tags::DEFAULT_SCALE: u16
+pub const tags::DEFAULT_USER_CROP: u16
+pub const tags::DNG_BACKWARD_VERSION: u16
+pub const tags::DNG_PRIVATE_DATA: u16
+pub const tags::DNG_VERSION: u16
+pub const tags::EXIF_IFD: u16
+pub const tags::FORWARD_MATRIX_1: u16
+pub const tags::FORWARD_MATRIX_2: u16
+pub const tags::FORWARD_MATRIX_3: u16
+pub const tags::FUJI_BITS_PER_SAMPLE: u16
+pub const tags::FUJI_BLACK_LEVEL: u16
+pub const tags::FUJI_RAW_IFD: u16
+pub const tags::FUJI_RAW_IMAGE_FULL_HEIGHT: u16
+pub const tags::FUJI_RAW_IMAGE_FULL_WIDTH: u16
+pub const tags::FUJI_STRIP_BYTE_COUNTS: u16
+pub const tags::FUJI_STRIP_OFFSETS: u16
+pub const tags::FUJI_WB_GRB_LEVELS: u16
+pub const tags::FUJI_WB_GRB_LEVELS_AUTO: u16
+pub const tags::FUJI_WB_GRB_LEVELS_STANDARD: u16
+pub const tags::GPS_IFD: u16
+pub const tags::ICC_PROFILE: u16
+pub const tags::ILLUMINANT_DATA_1: u16
+pub const tags::ILLUMINANT_DATA_2: u16
+pub const tags::ILLUMINANT_DATA_3: u16
+pub const tags::IMAGE_LENGTH: u16
+pub const tags::IMAGE_WIDTH: u16
+pub const tags::JPEG_INTERCHANGE_FORMAT: u16
+pub const tags::JPEG_INTERCHANGE_FORMAT_LENGTH: u16
+pub const tags::LEAF_MOS_METADATA: u16
+pub const tags::LINEARIZATION_TABLE: u16
+pub const tags::LINEAR_RESPONSE_LIMIT: u16
+pub const tags::LOCALIZED_CAMERA_MODEL: u16
+pub const tags::MAKE: u16
+pub const tags::MAKER_NOTE: u16
+pub const tags::MASKED_AREAS: u16
+pub const tags::MODEL: u16
+pub const tags::NEW_SUBFILE_TYPE: u16
+pub const tags::NIKON_MK_BLACK_LEVEL: u16
+pub const tags::NIKON_MK_COLOR_BALANCE: u16
+pub const tags::NIKON_MK_CROP_HI_SPEED: u16
+pub const tags::NIKON_MK_LINEARIZATION_TABLE: u16
+pub const tags::NIKON_MK_NEF_COMPRESSION: u16
+pub const tags::NIKON_MK_NEF_CURVE_1: u16
+pub const tags::NIKON_MK_WB_RB_LEVELS: u16
+pub const tags::NOISE_PROFILE: u16
+pub const tags::OLYMPUS_IP_BLACK_LEVEL_2: u16
+pub const tags::OLYMPUS_IP_COLOR_MATRIX: u16
+pub const tags::OLYMPUS_IP_CROP_HEIGHT: u16
+pub const tags::OLYMPUS_IP_CROP_LEFT: u16
+pub const tags::OLYMPUS_IP_CROP_TOP: u16
+pub const tags::OLYMPUS_IP_CROP_WIDTH: u16
+pub const tags::OLYMPUS_IP_SENSOR_CALIBRATION: u16
+pub const tags::OLYMPUS_IP_VALID_BITS: u16
+pub const tags::OLYMPUS_IP_WB_RB_LEVELS: u16
+pub const tags::OLYMPUS_MK_BLACK_LEVEL_OLD: u16
+pub const tags::OLYMPUS_MK_BLUE_BALANCE_OLD: u16
+pub const tags::OLYMPUS_MK_CAMERA_SETTINGS_IFD: u16
+pub const tags::OLYMPUS_MK_COLOR_MATRIX_OLD: u16
+pub const tags::OLYMPUS_MK_EQUIPMENT_IFD: u16
+pub const tags::OLYMPUS_MK_IMAGE_HEIGHT_OLD: u16
+pub const tags::OLYMPUS_MK_IMAGE_PROCESSING_IFD: u16
+pub const tags::OLYMPUS_MK_IMAGE_WIDTH_OLD: u16
+pub const tags::OLYMPUS_MK_RAW_DEVELOPMENT_IFD: u16
+pub const tags::OLYMPUS_MK_RED_BALANCE_OLD: u16
+pub const tags::OLYMPUS_MK_VALID_BITS_OLD: u16
+pub const tags::OPCODE_LIST_1: u16
+pub const tags::OPCODE_LIST_2: u16
+pub const tags::OPCODE_LIST_3: u16
+pub const tags::ORIENTATION: u16
+pub const tags::PANASONIC_BITS_PER_SAMPLE: u16
+pub const tags::PANASONIC_BLACK_LEVEL_BLUE: u16
+pub const tags::PANASONIC_BLACK_LEVEL_GREEN: u16
+pub const tags::PANASONIC_BLACK_LEVEL_RED: u16
+pub const tags::PANASONIC_BLUE_BALANCE: u16
+pub const tags::PANASONIC_CFA_PATTERN: u16
+pub const tags::PANASONIC_JPG_FROM_RAW: u16
+pub const tags::PANASONIC_LINEARITY_LIMIT_BLUE: u16
+pub const tags::PANASONIC_LINEARITY_LIMIT_GREEN: u16
+pub const tags::PANASONIC_LINEARITY_LIMIT_RED: u16
+pub const tags::PANASONIC_RAW_DATA_OFFSET: u16
+pub const tags::PANASONIC_RAW_FORMAT: u16
+pub const tags::PANASONIC_RAW_VERSION: u16
+pub const tags::PANASONIC_RED_BALANCE: u16
+pub const tags::PANASONIC_SENSOR_BOTTOM_BORDER: u16
+pub const tags::PANASONIC_SENSOR_HEIGHT: u16
+pub const tags::PANASONIC_SENSOR_LEFT_BORDER: u16
+pub const tags::PANASONIC_SENSOR_RIGHT_BORDER: u16
+pub const tags::PANASONIC_SENSOR_TOP_BORDER: u16
+pub const tags::PANASONIC_SENSOR_WIDTH: u16
+pub const tags::PANASONIC_WB_BLUE_LEVEL: u16
+pub const tags::PANASONIC_WB_GREEN_LEVEL: u16
+pub const tags::PANASONIC_WB_RED_LEVEL: u16
+pub const tags::PENTAX_MK_BLACK_POINT: u16
+pub const tags::PENTAX_MK_HUFFMAN_TABLE: u16
+pub const tags::PENTAX_MK_RAW_BORDER: u16
+pub const tags::PENTAX_MK_RAW_SIZE: u16
+pub const tags::PENTAX_MK_WHITE_LEVEL: u16
+pub const tags::PENTAX_MK_WHITE_POINT: u16
+pub const tags::PHOTOMETRIC_BLACK_IS_ZERO: u16
+pub const tags::PHOTOMETRIC_CFA: u16
+pub const tags::PHOTOMETRIC_DEPTH: u16
+pub const tags::PHOTOMETRIC_INTERPRETATION: u16
+pub const tags::PHOTOMETRIC_LINEAR_RAW: u16
+pub const tags::PHOTOMETRIC_RGB: u16
+pub const tags::PHOTOMETRIC_SEMANTIC_MASK: u16
+pub const tags::PHOTOMETRIC_YCBCR: u16
+pub const tags::PLANAR_CONFIGURATION: u16
+pub const tags::PREDICTOR: u16
+pub const tags::PREDICTOR_FLOATING_POINT: u16
+pub const tags::PREDICTOR_FLOATING_POINT_2X: u16
+pub const tags::PREDICTOR_FLOATING_POINT_4X: u16
+pub const tags::PREDICTOR_HORIZONTAL_DIFF: u16
+pub const tags::PREDICTOR_NONE: u16
+pub const tags::PROFILE_CALIBRATION_SIGNATURE: u16
+pub const tags::PROFILE_EMBED_POLICY: u16
+pub const tags::PROFILE_GAIN_TABLE_MAP: u16
+pub const tags::PROFILE_GAIN_TABLE_MAP_2: u16
+pub const tags::PROFILE_HUE_SAT_MAP_DATA_1: u16
+pub const tags::PROFILE_HUE_SAT_MAP_DATA_2: u16
+pub const tags::PROFILE_HUE_SAT_MAP_DATA_3: u16
+pub const tags::PROFILE_HUE_SAT_MAP_DIMS: u16
+pub const tags::PROFILE_HUE_SAT_MAP_ENCODING: u16
+pub const tags::PROFILE_LOOK_TABLE_DATA: u16
+pub const tags::PROFILE_LOOK_TABLE_DIMS: u16
+pub const tags::PROFILE_NAME: u16
+pub const tags::PROFILE_TONE_CURVE: u16
+pub const tags::REDUCTION_MATRIX_1: u16
+pub const tags::REDUCTION_MATRIX_2: u16
+pub const tags::REDUCTION_MATRIX_3: u16
+pub const tags::REFERENCE_BLACK_WHITE: u16
+pub const tags::ROWS_PER_STRIP: u16
+pub const tags::SAMPLES_PER_PIXEL: u16
+pub const tags::SAMPLE_FORMAT: u16
+pub const tags::SAMPLE_FORMAT_FLOAT: u16
+pub const tags::SAMPLE_FORMAT_INT: u16
+pub const tags::SAMPLE_FORMAT_UINT: u16
+pub const tags::SEMANTIC_NAME: u16
+pub const tags::SONY_BLACK_LEVEL: u16
+pub const tags::SONY_COLOR_MATRIX: u16
+pub const tags::SONY_RAW_FILE_TYPE: u16
+pub const tags::SONY_RAW_IMAGE_SIZE: u16
+pub const tags::SONY_SR2_SUB_IFD_KEY: u16
+pub const tags::SONY_SR2_SUB_IFD_LENGTH: u16
+pub const tags::SONY_SR2_SUB_IFD_OFFSET: u16
+pub const tags::SONY_TONE_CURVE: u16
+pub const tags::SONY_WB_RGGB_LEVELS: u16
+pub const tags::SONY_WHITE_LEVEL: u16
+pub const tags::STRIP_BYTE_COUNTS: u16
+pub const tags::STRIP_OFFSETS: u16
+pub const tags::SUBFILE_TYPE: u16
+pub const tags::SUB_IFDS: u16
+pub const tags::TILE_BYTE_COUNTS: u16
+pub const tags::TILE_LENGTH: u16
+pub const tags::TILE_OFFSETS: u16
+pub const tags::TILE_WIDTH: u16
+pub const tags::UNIQUE_CAMERA_MODEL: u16
+pub const tags::WHITE_LEVEL: u16
+pub const tags::XMP: u16
+pub const tags::YCBCR_COEFFICIENTS: u16
+pub const tags::YCBCR_POSITIONING: u16
+pub const tags::YCBCR_SUB_SAMPLING: u16
+pub mod tiff
+pub tiff::ByteOrder::BigEndian
+pub tiff::ByteOrder::LittleEndian
+pub tiff::IfdKind::Exif
+pub tiff::IfdKind::Gps
+pub tiff::IfdKind::Main(usize)
+pub tiff::IfdKind::MakerNote
+pub tiff::IfdKind::SubIfd
+pub tiff::TiffKind::BigTiff
+pub tiff::TiffKind::Classic
+pub tiff::TiffKind::OlympusOrf
+pub tiff::TiffKind::PanasonicRw2
+pub fn tiff::Ifd::ascii_val(&self, &[u8], tiff::ByteOrder, u16) -> core::option::Option<alloc::string::String>
+pub fn tiff::Ifd::bytes_val<'a>(&'a self, &'a [u8], tiff::ByteOrder, u16) -> core::option::Option<&'a [u8]>
+pub fn tiff::Ifd::entries(&self) -> &[tiff::IfdEntry]
+pub fn tiff::Ifd::entry(&self, u16) -> core::option::Option<&tiff::IfdEntry>
+pub fn tiff::Ifd::f64_val(&self, &[u8], tiff::ByteOrder, u16) -> core::option::Option<f64>
+pub fn tiff::Ifd::f64_vec(&self, &[u8], tiff::ByteOrder, u16, usize) -> alloc::vec::Vec<f64>
+pub const fn tiff::Ifd::kind(&self) -> tiff::IfdKind [also: (root)]
+pub const fn tiff::Ifd::next_ifd_offset(&self) -> u64 [also: (root)]
+pub const fn tiff::Ifd::offset(&self) -> u64 [also: (root)]
+pub fn tiff::Ifd::u16_val(&self, &[u8], tiff::ByteOrder, u16) -> core::option::Option<u16>
+pub fn tiff::Ifd::u32_val(&self, &[u8], tiff::ByteOrder, u16) -> core::option::Option<u32>
+pub fn tiff::Ifd::u64_val(&self, &[u8], tiff::ByteOrder, u16) -> core::option::Option<u64>
+pub fn tiff::Ifd::u64_vec(&self, &[u8], tiff::ByteOrder, u16, usize) -> alloc::vec::Vec<u64>
+pub fn tiff::IfdEntry::byte_size(&self) -> core::option::Option<u64>
+pub const fn tiff::IfdEntry::count(&self) -> u64 [also: (root)]
+pub const fn tiff::IfdEntry::dtype(&self) -> u16 [also: (root)]
+pub fn tiff::IfdEntry::raw_bytes<'a>(&'a self, &'a [u8], tiff::ByteOrder) -> core::option::Option<&'a [u8]>
+pub const fn tiff::IfdEntry::tag(&self) -> u16 [also: (root)]
+pub const fn tiff::TiffFile::byte_order(&self) -> tiff::ByteOrder [also: (root)]
+pub fn tiff::TiffFile::exif_ifd(&self) -> core::option::Option<&tiff::Ifd>
+pub fn tiff::TiffFile::find_entry(&self, u16) -> core::option::Option<(&tiff::Ifd, &tiff::IfdEntry)>
+pub fn tiff::TiffFile::ifd0(&self) -> &tiff::Ifd
+pub fn tiff::TiffFile::ifds(&self) -> &[tiff::Ifd]
+pub const fn tiff::TiffFile::kind(&self) -> tiff::TiffKind [also: (root)]
+pub fn tiff::TiffFile::makernote_range(&self, &[u8]) -> core::option::Option<(usize, usize)>
+pub fn tiff::TiffFile::parse(&[u8], &limits::DecodeLimits) -> error::Result<Self>
+pub fn tiff::parse_classic_ifd_at(&[u8], u64, tiff::ByteOrder, &limits::DecodeLimits) -> error::Result<tiff::Ifd>
+pub const fn tiff::tiff_type_size(u16) -> core::option::Option<u64>
+pub mod tiff_ep
+pub mod unpack
+pub fn unpack::f16_bits_to_f32(u16) -> f32
+pub fn unpack::f24_bits_to_f32(u32) -> f32
+pub fn unpack::undo_horizontal_diff_u16(&mut [u16], usize)
+pub fn unpack::unpack_f32_row(&[u8], &mut [f32], u16, tiff::ByteOrder, u16, usize) -> error::Result<()>
+pub fn unpack::unpack_u16_row(&[u8], &mut [u16], u16, tiff::ByteOrder) -> error::Result<()>
+pub mod xmp
+pub fn xmp::extract_xmp(&[u8]) -> core::option::Option<alloc::string::String>
+pub fn xmp::extract_xmp_range(&[u8]) -> core::option::Option<core::ops::range::Range<usize>>
+pub fn xmp::get_xmp_property(&str, &str, &str) -> core::option::Option<alloc::string::String>
+#[non_exhaustive] pub enum AllocPref [also: error]
+pub AllocPref::CodecDefault
+pub AllocPref::Fallible
+pub AllocPref::Infallible
+pub fn error::AllocPref::is_fallible(self, bool) -> bool
+pub enum ByteOrder [also: tiff]
+pub ByteOrder::BigEndian
+pub ByteOrder::LittleEndian
+#[non_exhaustive] pub enum DngOpcode [also: opcodes]
+pub DngOpcode::DeltaPerColumn
+pub DngOpcode::DeltaPerColumn::area: opcodes::AreaSpec
+pub DngOpcode::DeltaPerColumn::deltas: alloc::vec::Vec<f32>
+pub DngOpcode::DeltaPerRow
+pub DngOpcode::DeltaPerRow::area: opcodes::AreaSpec
+pub DngOpcode::DeltaPerRow::deltas: alloc::vec::Vec<f32>
+pub DngOpcode::FixBadPixelsConstant
+pub DngOpcode::FixBadPixelsConstant::bayer_phase: u32
+pub DngOpcode::FixBadPixelsConstant::constant: u32
+pub DngOpcode::FixBadPixelsList
+pub DngOpcode::FixBadPixelsList::bad_points: alloc::vec::Vec<(u32, u32)>
+pub DngOpcode::FixBadPixelsList::bad_rects: alloc::vec::Vec<[u32; 4]>
+pub DngOpcode::FixBadPixelsList::bayer_phase: u32
+pub DngOpcode::FixVignetteRadial
+pub DngOpcode::FixVignetteRadial::center_x: f64
+pub DngOpcode::FixVignetteRadial::center_y: f64
+pub DngOpcode::FixVignetteRadial::coeffs: [f64; 5]
+pub DngOpcode::GainMap
+pub DngOpcode::GainMap::area: opcodes::AreaSpec
+pub DngOpcode::GainMap::gains: alloc::vec::Vec<f32>
+pub DngOpcode::GainMap::map_origin_h: f64
+pub DngOpcode::GainMap::map_origin_v: f64
+pub DngOpcode::GainMap::map_planes: u32
+pub DngOpcode::GainMap::map_points_h: u32
+pub DngOpcode::GainMap::map_points_v: u32
+pub DngOpcode::GainMap::map_spacing_h: f64
+pub DngOpcode::GainMap::map_spacing_v: f64
+pub DngOpcode::MapPolynomial
+pub DngOpcode::MapPolynomial::area: opcodes::AreaSpec
+pub DngOpcode::MapPolynomial::coeffs: alloc::vec::Vec<f64>
+pub DngOpcode::MapTable
+pub DngOpcode::MapTable::area: opcodes::AreaSpec
+pub DngOpcode::MapTable::table: alloc::vec::Vec<u16>
+pub DngOpcode::ScalePerColumn
+pub DngOpcode::ScalePerColumn::area: opcodes::AreaSpec
+pub DngOpcode::ScalePerColumn::scales: alloc::vec::Vec<f32>
+pub DngOpcode::ScalePerRow
+pub DngOpcode::ScalePerRow::area: opcodes::AreaSpec
+pub DngOpcode::ScalePerRow::scales: alloc::vec::Vec<f32>
+pub DngOpcode::TrimBounds
+pub DngOpcode::TrimBounds::bottom: u32
+pub DngOpcode::TrimBounds::left: u32
+pub DngOpcode::TrimBounds::right: u32
+pub DngOpcode::TrimBounds::top: u32
+pub DngOpcode::Unknown
+pub DngOpcode::Unknown::flags: u32
+pub DngOpcode::Unknown::id: u32
+pub DngOpcode::Unknown::version: [u8; 4]
+pub DngOpcode::WarpFisheye
+pub DngOpcode::WarpFisheye::center_x: f64
+pub DngOpcode::WarpFisheye::center_y: f64
+pub DngOpcode::WarpFisheye::planes: alloc::vec::Vec<[f64; 4]>
+pub DngOpcode::WarpRectilinear
+pub DngOpcode::WarpRectilinear::center_x: f64
+pub DngOpcode::WarpRectilinear::center_y: f64
+pub DngOpcode::WarpRectilinear::planes: alloc::vec::Vec<opcodes::WarpRectilinearPlane>
+#[non_exhaustive] pub enum FileFormat [also: classify]
+pub FileFormat::AppleAmpf
+pub FileFormat::AppleDng
+pub FileFormat::Arw
+pub FileFormat::Cr2
+pub FileFormat::Cr3
+pub FileFormat::Dng
+pub FileFormat::Jpeg
+pub FileFormat::Nef
+pub FileFormat::Orf
+pub FileFormat::Pef
+pub FileFormat::Raf
+pub FileFormat::Rw2
+pub FileFormat::TiffRaw
+pub FileFormat::Unknown
+pub enum IfdKind [also: tiff]
+pub IfdKind::Exif
+pub IfdKind::Gps
+pub IfdKind::Main(usize)
+pub IfdKind::MakerNote
+pub IfdKind::SubIfd
+#[non_exhaustive] pub enum LimitKind [also: error]
+pub LimitKind::Dimension
+pub LimitKind::InputBytes
+pub LimitKind::Memory
+pub LimitKind::Pixels
+pub LimitKind::Structure
+#[non_exhaustive] pub enum ParseError [also: error]
+pub ParseError::LimitExceeded(error::LimitKind, alloc::string::String)
+pub ParseError::Malformed(alloc::string::String)
+pub ParseError::OutOfMemory(alloc::string::String)
+pub ParseError::Stopped(enough::reason::StopReason)
+pub ParseError::UnexpectedEof(alloc::string::String)
+pub ParseError::UnsupportedFeature(alloc::string::String)
+pub ParseError::UnsupportedType(alloc::string::String)
+#[non_exhaustive] pub enum RawData [also: dng]
+pub RawData::F32(alloc::vec::Vec<f32>)
+pub RawData::U16(alloc::vec::Vec<u16>)
+pub fn dng::RawData::is_empty(&self) -> bool
+pub fn dng::RawData::len(&self) -> usize
+#[non_exhaustive] pub enum SensorLayout [also: dng]
+pub SensorLayout::Bayer
+pub SensorLayout::LinearRaw
+pub SensorLayout::Monochrome
+pub SensorLayout::OtherCfa
+pub SensorLayout::XTrans
+pub enum TiffKind [also: tiff]
+pub TiffKind::BigTiff
+pub TiffKind::Classic
+pub TiffKind::OlympusOrf
+pub TiffKind::PanasonicRw2
+pub struct AreaSpec [also: opcodes]
+pub AreaSpec::bottom: u32
+pub AreaSpec::col_pitch: u32
+pub AreaSpec::left: u32
+pub AreaSpec::plane: u32
+pub AreaSpec::planes: u32
+pub AreaSpec::right: u32
+pub AreaSpec::row_pitch: u32
+pub AreaSpec::top: u32
+pub struct BlackLevelSpec [also: dng]
+pub BlackLevelSpec::delta_h: alloc::vec::Vec<f64>
+pub BlackLevelSpec::delta_v: alloc::vec::Vec<f64>
+pub BlackLevelSpec::levels: alloc::vec::Vec<f64>
+pub BlackLevelSpec::repeat_dim: [usize; 2]
+pub struct CfaPattern [also: dng]
+pub fn dng::CfaPattern::color_at(&self, usize, usize) -> u8
+pub fn dng::CfaPattern::colors(&self) -> &[u8]
+pub fn dng::CfaPattern::is_bayer(&self) -> bool
+pub fn dng::CfaPattern::is_xtrans(&self) -> bool
+pub fn dng::CfaPattern::new(usize, usize, alloc::vec::Vec<u8>) -> error::Result<Self>
+pub fn dng::CfaPattern::rggb() -> Self
+pub fn dng::CfaPattern::to_pattern_string(&self) -> alloc::string::String
+#[non_exhaustive] pub struct DecodeLimits [also: limits]
+pub fn limits::DecodeLimits::alloc_pref(&self) -> error::AllocPref
+pub fn limits::DecodeLimits::check_image_allocation(&self, u32, u32, u32, u64) -> error::Result<usize>
+pub fn limits::DecodeLimits::check_input_len(&self, usize) -> error::Result<()>
+pub fn limits::DecodeLimits::max_dimension(&self) -> u32
+pub fn limits::DecodeLimits::max_ifd_count(&self) -> usize
+pub fn limits::DecodeLimits::max_ifd_depth(&self) -> usize
+pub fn limits::DecodeLimits::max_ifd_entries(&self) -> usize
+pub fn limits::DecodeLimits::max_input_bytes(&self) -> u64
+pub fn limits::DecodeLimits::max_memory_bytes(&self) -> u64
+pub fn limits::DecodeLimits::max_pixels(&self) -> u64
+pub fn limits::DecodeLimits::max_tiles(&self) -> usize
+pub fn limits::DecodeLimits::new() -> Self
+pub fn limits::DecodeLimits::with_alloc_pref(self, error::AllocPref) -> Self
+pub fn limits::DecodeLimits::with_max_dimension(self, u32) -> Self
+pub fn limits::DecodeLimits::with_max_ifd_count(self, usize) -> Self
+pub fn limits::DecodeLimits::with_max_ifd_depth(self, usize) -> Self
+pub fn limits::DecodeLimits::with_max_ifd_entries(self, usize) -> Self
+pub fn limits::DecodeLimits::with_max_input_bytes(self, u64) -> Self
+pub fn limits::DecodeLimits::with_max_memory_bytes(self, u64) -> Self
+pub fn limits::DecodeLimits::with_max_pixels(self, u64) -> Self
+pub fn limits::DecodeLimits::with_max_tiles(self, usize) -> Self
+pub struct DngColorProfile [also: dng]
+pub DngColorProfile::analog_balance: [f64; 3]
+pub DngColorProfile::anti_alias_strength: f64
+pub DngColorProfile::as_shot_neutral: core::option::Option<[f64; 3]>
+pub DngColorProfile::as_shot_white_xy: core::option::Option<[f64; 2]>
+pub DngColorProfile::baseline_exposure: f64
+pub DngColorProfile::baseline_noise: f64
+pub DngColorProfile::baseline_sharpness: f64
+pub DngColorProfile::bayer_green_split: u32
+pub DngColorProfile::calibration_illuminant_1: core::option::Option<u16>
+pub DngColorProfile::calibration_illuminant_2: core::option::Option<u16>
+pub DngColorProfile::calibration_illuminant_3: core::option::Option<u16>
+pub DngColorProfile::camera_calibration_1: core::option::Option<dng::Mat3>
+pub DngColorProfile::camera_calibration_2: core::option::Option<dng::Mat3>
+pub DngColorProfile::camera_calibration_3: core::option::Option<dng::Mat3>
+pub DngColorProfile::color_matrix_1: core::option::Option<dng::Mat3>
+pub DngColorProfile::color_matrix_2: core::option::Option<dng::Mat3>
+pub DngColorProfile::color_matrix_3: core::option::Option<dng::Mat3>
+pub DngColorProfile::forward_matrix_1: core::option::Option<dng::Mat3>
+pub DngColorProfile::forward_matrix_2: core::option::Option<dng::Mat3>
+pub DngColorProfile::forward_matrix_3: core::option::Option<dng::Mat3>
+pub DngColorProfile::gain_table_map: core::option::Option<apple::ProfileGainTableMap>
+pub DngColorProfile::hue_sat_map_1: core::option::Option<dng::HueSatMap>
+pub DngColorProfile::hue_sat_map_2: core::option::Option<dng::HueSatMap>
+pub DngColorProfile::hue_sat_map_encoding: u32
+pub DngColorProfile::linear_response_limit: f64
+pub DngColorProfile::look_table: core::option::Option<dng::HueSatMap>
+pub DngColorProfile::noise_profile: alloc::vec::Vec<(f64, f64)>
+pub DngColorProfile::profile_name: core::option::Option<alloc::string::String>
+pub DngColorProfile::profile_tone_curve: core::option::Option<alloc::vec::Vec<f32>>
+#[non_exhaustive] pub struct GainMapInfo [also: apple]
+pub GainMapInfo::alternate_headroom: core::option::Option<f64>
+pub GainMapInfo::base_headroom: core::option::Option<f64>
+pub GainMapInfo::base_rendition_is_hdr: core::option::Option<bool>
+pub GainMapInfo::gain_map_max: core::option::Option<f64>
+pub GainMapInfo::gain_map_min: core::option::Option<f64>
+pub GainMapInfo::gamma: core::option::Option<f64>
+pub GainMapInfo::headroom: core::option::Option<f64>
+pub GainMapInfo::height: u32
+pub GainMapInfo::jpeg_data: alloc::vec::Vec<u8>
+pub GainMapInfo::offset_hdr: core::option::Option<f64>
+pub GainMapInfo::offset_sdr: core::option::Option<f64>
+pub GainMapInfo::version: core::option::Option<u32>
+pub GainMapInfo::width: u32
+pub struct HueSatMap [also: dng]
+pub HueSatMap::data: alloc::vec::Vec<f32>
+pub HueSatMap::hue_divs: u32
+pub HueSatMap::sat_divs: u32
+pub HueSatMap::val_divs: u32
+pub struct Ifd [also: tiff]
+pub fn tiff::Ifd::ascii_val(&self, &[u8], tiff::ByteOrder, u16) -> core::option::Option<alloc::string::String>
+pub fn tiff::Ifd::bytes_val<'a>(&'a self, &'a [u8], tiff::ByteOrder, u16) -> core::option::Option<&'a [u8]>
+pub fn tiff::Ifd::entries(&self) -> &[tiff::IfdEntry]
+pub fn tiff::Ifd::entry(&self, u16) -> core::option::Option<&tiff::IfdEntry>
+pub fn tiff::Ifd::f64_val(&self, &[u8], tiff::ByteOrder, u16) -> core::option::Option<f64>
+pub fn tiff::Ifd::f64_vec(&self, &[u8], tiff::ByteOrder, u16, usize) -> alloc::vec::Vec<f64>
+pub fn tiff::Ifd::u16_val(&self, &[u8], tiff::ByteOrder, u16) -> core::option::Option<u16>
+pub fn tiff::Ifd::u32_val(&self, &[u8], tiff::ByteOrder, u16) -> core::option::Option<u32>
+pub fn tiff::Ifd::u64_val(&self, &[u8], tiff::ByteOrder, u16) -> core::option::Option<u64>
+pub fn tiff::Ifd::u64_vec(&self, &[u8], tiff::ByteOrder, u16, usize) -> alloc::vec::Vec<u64>
+pub struct IfdEntry [also: tiff]
+pub fn tiff::IfdEntry::byte_size(&self) -> core::option::Option<u64>
+pub fn tiff::IfdEntry::raw_bytes<'a>(&'a self, &'a [u8], tiff::ByteOrder) -> core::option::Option<&'a [u8]>
+pub struct LjpegHeader [also: ljpeg]
+pub LjpegHeader::components: alloc::vec::Vec<(u8, usize, usize)>
+pub LjpegHeader::height: usize
+pub LjpegHeader::precision: u8
+pub LjpegHeader::width: usize
+pub struct LjpegImage [also: ljpeg]
+pub LjpegImage::components: usize
+pub LjpegImage::height: usize
+pub LjpegImage::precision: u8
+pub LjpegImage::row_samples: usize
+pub LjpegImage::samples: alloc::vec::Vec<u16>
+pub LjpegImage::width: usize
+pub struct OpcodeEntry [also: opcodes]
+pub OpcodeEntry::dng_version: [u8; 4]
+pub OpcodeEntry::flags: u32
+pub OpcodeEntry::id: u32
+pub OpcodeEntry::opcode: opcodes::DngOpcode
+pub struct ProfileGainTableMap [also: apple]
+pub fn apple::ProfileGainTableMap::parse(&[u8], error::AllocPref) -> error::Result<Self>
+pub fn apple::ProfileGainTableMap::sample_gain(&self, f64, f64, f32, f32, f32) -> f32
+pub fn apple::ProfileGainTableMap::table(&self) -> &[f32]
+pub struct RawImage [also: dng]
+pub RawImage::data: dng::RawData
+pub RawImage::metadata: dng::RawMetadata
+#[non_exhaustive] pub struct RawMetadata [also: dng]
+pub RawMetadata::active_area: [u32; 4]
+pub RawMetadata::bits_per_sample: u16
+pub RawMetadata::black_level: dng::BlackLevelSpec
+pub RawMetadata::cfa: core::option::Option<dng::CfaPattern>
+pub RawMetadata::color_profile: dng::DngColorProfile
+pub RawMetadata::compression: u16
+pub RawMetadata::default_crop_origin: [f64; 2]
+pub RawMetadata::default_crop_size: [f64; 2]
+pub RawMetadata::default_scale: [f64; 2]
+pub RawMetadata::dng_version: core::option::Option<[u8; 4]>
+pub RawMetadata::height: u32
+pub RawMetadata::is_tiled: bool
+pub RawMetadata::linearization_table: core::option::Option<alloc::vec::Vec<u16>>
+pub RawMetadata::make: alloc::string::String
+pub RawMetadata::masked_areas: alloc::vec::Vec<[u32; 4]>
+pub RawMetadata::model: alloc::string::String
+pub RawMetadata::opcode_list_1: alloc::vec::Vec<opcodes::OpcodeEntry>
+pub RawMetadata::opcode_list_2: alloc::vec::Vec<opcodes::OpcodeEntry>
+pub RawMetadata::opcode_list_3: alloc::vec::Vec<opcodes::OpcodeEntry>
+pub RawMetadata::orientation: u16
+pub RawMetadata::photometric: u16
+pub RawMetadata::planar_configuration: u16
+pub RawMetadata::predictor: u16
+pub RawMetadata::sample_format: u16
+pub RawMetadata::samples_per_pixel: u16
+pub RawMetadata::sensor_layout: dng::SensorLayout
+pub RawMetadata::strip_or_tile_count: usize
+pub RawMetadata::tile_height: u32
+pub RawMetadata::tile_width: u32
+pub RawMetadata::unique_camera_model: alloc::string::String
+pub RawMetadata::white_level: alloc::vec::Vec<f64>
+pub RawMetadata::width: u32
+pub RawMetadata::xmp: core::option::Option<alloc::string::String>
+pub fn dng::RawMetadata::cropped_dimensions(&self) -> (u32, u32)
+pub fn dng::RawMetadata::estimated_parse_memory_bytes(&self) -> u64
+pub struct TiffFile [also: tiff]
+pub fn tiff::TiffFile::exif_ifd(&self) -> core::option::Option<&tiff::Ifd>
+pub fn tiff::TiffFile::find_entry(&self, u16) -> core::option::Option<(&tiff::Ifd, &tiff::IfdEntry)>
+pub fn tiff::TiffFile::ifd0(&self) -> &tiff::Ifd
+pub fn tiff::TiffFile::ifds(&self) -> &[tiff::Ifd]
+pub fn tiff::TiffFile::makernote_range(&self, &[u8]) -> core::option::Option<(usize, usize)>
+pub fn tiff::TiffFile::parse(&[u8], &limits::DecodeLimits) -> error::Result<Self>
+pub struct WarpRectilinearPlane [also: opcodes]
+pub WarpRectilinearPlane::radial: [f64; 4]
+pub WarpRectilinearPlane::tangential: [f64; 2]
+pub fn classify(&[u8]) -> classify::FileFormat [also: classify]
+pub fn decode(&[u8], &limits::DecodeLimits, core::option::Option<&dyn how_far::pulse::Pulse>) -> error::Result<dng::RawImage>
+pub fn decode_arw(&[u8], &limits::DecodeLimits, &dyn how_far::pulse::Pulse) -> error::Result<dng::RawImage> [also: arw]
+pub fn decode_cr2(&[u8], &limits::DecodeLimits, &dyn how_far::pulse::Pulse) -> error::Result<dng::RawImage> [also: cr2]
+pub fn decode_dng(&[u8], &limits::DecodeLimits, &dyn how_far::pulse::Pulse) -> error::Result<dng::RawImage> [also: dng]
+pub fn decode_ljpeg(&[u8], core::option::Option<usize>, usize, error::AllocPref, &dyn how_far::pulse::Pulse) -> error::Result<ljpeg::LjpegImage> [also: ljpeg]
+pub fn decode_nef(&[u8], &limits::DecodeLimits, &dyn how_far::pulse::Pulse) -> error::Result<dng::RawImage> [also: nef]
+pub fn decode_orf(&[u8], &limits::DecodeLimits, &dyn how_far::pulse::Pulse) -> error::Result<dng::RawImage> [also: orf]
+pub fn decode_pef(&[u8], &limits::DecodeLimits, &dyn how_far::pulse::Pulse) -> error::Result<dng::RawImage> [also: pef]
+pub fn decode_raf(&[u8], &limits::DecodeLimits, &dyn how_far::pulse::Pulse) -> error::Result<dng::RawImage> [also: raf]
+pub fn decode_rw2(&[u8], &limits::DecodeLimits, &dyn how_far::pulse::Pulse) -> error::Result<dng::RawImage> [also: rw2]
+pub fn decode_tiff_ep(&[u8], &limits::DecodeLimits, &dyn how_far::pulse::Pulse) -> error::Result<dng::RawImage> [also: tiff_ep]
+pub fn extract_gain_map(&[u8]) -> core::option::Option<apple::GainMapInfo> [also: apple]
+pub fn parse_ljpeg_header(&[u8]) -> error::Result<ljpeg::LjpegHeader> [also: ljpeg]
+pub fn parse_opcode_list(&[u8], error::AllocPref) -> error::Result<alloc::vec::Vec<opcodes::OpcodeEntry>> [also: opcodes]
+pub fn probe(&[u8], &limits::DecodeLimits, core::option::Option<&dyn how_far::pulse::Pulse>) -> error::Result<dng::RawMetadata>
+pub fn probe_arw(&[u8], &limits::DecodeLimits) -> error::Result<dng::RawMetadata> [also: arw]
+pub fn probe_cr2(&[u8], &limits::DecodeLimits) -> error::Result<dng::RawMetadata> [also: cr2]
+pub fn probe_dng(&[u8], &limits::DecodeLimits) -> error::Result<dng::RawMetadata> [also: dng]
+pub fn probe_nef(&[u8], &limits::DecodeLimits) -> error::Result<dng::RawMetadata> [also: nef]
+pub fn probe_orf(&[u8], &limits::DecodeLimits) -> error::Result<dng::RawMetadata> [also: orf]
+pub fn probe_pef(&[u8], &limits::DecodeLimits) -> error::Result<dng::RawMetadata> [also: pef]
+pub fn probe_raf(&[u8], &limits::DecodeLimits) -> error::Result<dng::RawMetadata> [also: raf]
+pub fn probe_rw2(&[u8], &limits::DecodeLimits) -> error::Result<dng::RawMetadata> [also: rw2]
+pub fn probe_tiff_ep(&[u8], &limits::DecodeLimits) -> error::Result<dng::RawMetadata> [also: tiff_ep]
+pub type Mat3 = [[f64; 3]; 3] [also: dng]
+pub type Result<T> = core::result::Result<T, whereat::at::At<error::ParseError>> [also: error]
+
+## trait impls (36 types)
+
+apple::GainMapInfo: Clone, Debug
+apple::ProfileGainTableMap: Clone, Debug, PartialEq
+classify::FileFormat: Clone, Copy, Debug, Default, Display, Eq, Hash, PartialEq
+dng::BlackLevelSpec: Clone, Debug, Default, PartialEq
+dng::CfaPattern: Clone, Debug, Eq, PartialEq
+dng::DngColorProfile: Clone, Debug, Default, PartialEq
+dng::HueSatMap: Clone, Debug, PartialEq
+dng::RawData: Clone, Debug
+dng::RawImage: Clone, Debug
+dng::RawMetadata: Clone, Debug
+dng::SensorLayout: Clone, Copy, Debug, Eq, PartialEq
+error::AllocPref: Clone, Copy, Debug, Default, Eq, PartialEq
+error::LimitKind: Clone, Copy, Debug, Eq, Hash, PartialEq
+error::ParseError: Debug, Display, Error, From<enough::reason::StopReason>, enough::reason::AsStopReason
+exif::ExifMetadata: Clone, Debug, Default
+limits::DecodeLimits: Clone, Debug, Default, Eq, PartialEq
+ljpeg::LjpegHeader: Clone, Debug
+ljpeg::LjpegImage: Clone, Debug
+makernote::CanonMakerNote: Clone, Debug, Default
+makernote::LeafPktsMetadata: Clone, Debug, Default
+makernote::NikonMakerNote: Clone, Debug
+makernote::OlympusMakerNote: Clone, Debug, Default
+makernote::PentaxMakerNote: Clone, Debug, Default
+makernote::SonyMetadata: Clone, Debug, Default
+makernote::SonyMrwMetadata: Clone, Debug, Default
+makernote::SonySr2Metadata: Clone, Debug, Default
+opcodes::AreaSpec: Clone, Copy, Debug, Eq, PartialEq
+opcodes::DngOpcode: Clone, Debug, PartialEq
+opcodes::OpcodeEntry: Clone, Debug, PartialEq
+opcodes::WarpRectilinearPlane: Clone, Copy, Debug, PartialEq
+tiff::ByteOrder: Clone, Copy, Debug, Default, Eq, PartialEq
+tiff::Ifd: Clone, Debug
+tiff::IfdEntry: Clone, Debug
+tiff::IfdKind: Clone, Copy, Debug, Eq, PartialEq
+tiff::TiffFile: Clone, Debug
+tiff::TiffKind: Clone, Copy, Debug, Eq, PartialEq
+
+## auto traits
+
+36 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe

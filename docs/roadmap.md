@@ -1,100 +1,51 @@
 # zenraw Roadmap
 
-Current state: v0.1.0 — functional decoder with bilinear/MHC demosaic, basic color pipeline via rawloader.
+Current state: **v0.4.0** — pure-Rust, `#![forbid(unsafe_code)]`, `#![no_std]` + `alloc` camera RAW and DNG workspace (`zenraw-parse`, `zenraw-cameras`, `zenraw-develop`, `zenraw`).
 
-> **Partially completed.** Several Phase 1 items have been implemented including the rawler backend, DngPipeline with PGTM, and WB-baked ColorMatrix. See architecture.md for current state.
+## Shipped in v0.4.0
 
-## Phase 1: Correct Colors (High Impact)
+### Container & Sensor Decoders (`zenraw-parse`)
+- **TIFF 6.0 / BigTIFF / TIFF-EP** hardened IFD parser with cycle detection, 64-bit bounds checks, fallible allocations (`bytemuck::allocation`), and strict `DecodeLimits`.
+- **Adobe DNG 1.0–1.7.1**: Uncompressed (8–16 bit packed & aligned, IEEE f16/f24/f32), LJPEG-92 (ITU-T T.81 Annex H, predictors 1..=7, `DRI`/RST markers, `Al` point transform, `ssss == 16`, 1×1 & subsampled MCUs), Deflate + Predictors 2/3 (`zenflate`), optional Lossy JPEG tiles (`jpeg` via `zenjpeg`), optional JPEG XL tiles (`jxl` via `zenjxl-decoder`), Apple ProRAW & Samsung Expert RAW `LinearRaw`, `OpcodeList1`/`2`/`3`, and `ProfileGainTableMap` (DNG 1.6).
+- **Canon CR2**: 12/14-bit sliced LJPEG-92 Bayer with optical-black border measurement, 4:2:2/4:2:0 sRAW/mRAW, and Canon MakerNotes (`SensorInfo`, `ColorData`).
+- **Nikon NEF**: 12/14-bit uncompressed packed & 16-bit LE/BE, 12/14-bit lossless Huffman, Lossy Type 1 & Type 2 curves, Nikon MakerNotes (`WB_RBLevels`, `ColorBalance`, `BlackLevel`, `CropHiSpeed`), and opt-in `nikon-he` feature (`ticoraw`) for Nikon High Efficiency (HE/HE\*).
+- **Sony ARW**: ARW 1.0 column-major Huffman + Minolta `\0MRI`, ARW 2.x 16-pixel block-delta + `SonyToneCurve` + 14-bit uncompressed, ARW 4.0 tiled LJPEG-92 Bayer 4-component & 15-bit 4:2:0 YCbCr, and decrypted `SR2SubIFD` tags including embedded `0x7800` camera-to-sRGB matrix.
+- **Fujifilm RAF**: Bayer & 6×6 X-Trans, 12/14-bit LSB-packed & 16-bit uncompressed, 14-bit lossless `"IS"` Golomb-Rice compressed X-Trans & Bayer, `FujiIFD` black/WB/CFA extraction.
+- **Pentax PEF**: 12/14-bit lossless Huffman (`65535`) + packed (`1`/`32773`), `"AOC\0"` / `"PENTAX \0"` MakerNotes.
+- **Panasonic / Leica RW2 / RWL**: `II\x55\x00`, V4 rotated 16 KiB chunk 14-pixel delta bitstream + uncompressed fallback, all 4 Bayer phases, `+15` pedestal-corrected black levels.
+- **Olympus / OM System ORF**: `IIRO` 12-bit adaptive Rice-Golomb + 2D gradient-switched Bayer predictor, `IIRS` two-field interlaced 12-bit BE packed strips, modern `0x2040` `ImageProcessing` & legacy `OLYMP` MakerNotes with embedded camera-to-sRGB matrix.
+- **Generic TIFF-EP / Leaf MOS**: Strips & tiles (`Compression` 1/6/7/99/32773) and recursive Leaf `"PKTS"` metadata.
+- **Metadata & Previews**: Pure-Rust EXIF/DNG tag reader & embedded JPEG preview extractor (`exif`), `no_std` XMP locator (`xmp`), Apple ProRAW/AMPF HDR gain-map extractor (`apple`), and optional structural byte inventory (`inventory` via `zenmeta`).
 
-### Replace MHC with RCD demosaic
-RCD is MIT-licensed, same speed tier, higher directional quality, and darktable's default.
-- Port from https://github.com/LuisSR/RCD-Demosaicing or darktable's `rcd.c`
-- Keep bilinear for thumbnails
-- Keep MHC as an alternative option
+### Camera Profiles (`zenraw-cameras`)
+- Dependency-injected `CameraDb` trait, `BuiltinCameraDb` empirical sensor geometry facts, runtime Adobe `.dcp` (DNG Camera Profile) reader (`parse_dcp` / `RawDecodeConfig::with_dcp`), and parametric lens correction descriptors.
 
-### Pre-demosaic white balance
-Currently WB is folded into the post-demosaic color matrix. Applying WB before demosaic improves edge color accuracy — the demosaic algorithm sees balanced channels and makes better interpolation decisions.
+### Development Pipeline (`zenraw-develop`)
+- **Normalization**: `LinearizationTable`, per-CFA `BlackLevel` + `BlackLevelDeltaH`/`V`, `WhiteLevel`, and `#[attune]` SIMD `u16` Bayer / uniform `f32` fast paths.
+- **DNG Opcodes**: `OpcodeList1`, `OpcodeList2`, and `OpcodeList3` execution including `GainMap`, `FixVignetteRadial`, `FixBadPixelsConstant`/`List`, `MapTable`, `MapPolynomial`, `Delta/ScalePerRow/Col`, `WarpRectilinear`, and `WarpFisheye` (4×4 Catmull-Rom bicubic with per-plane lateral CA).
+- **Pre-demosaic White Balance & Demosaic**: SIMD Bayer `Rcd` (default, 3-row/5-row rolling buffers), Bayer `Mlri` (LMMSE directional Green + Guided Residual Interpolation + edge-gated chroma median), 6×6 X-Trans 4-axis directional (`Rcd`) and 2-pass homogeneity-guided (`Mlri`), `Bilinear`, and `LinearRaw` pass-through.
+- **Highlights & Denoising**: Opponent-color (`Y, C1, C2`) Gauss-Seidel highlight reconstruction (`HighlightMode::Reconstruct`) and optional `NoiseProfile`-driven 2-level B3 À-Trous wavelet denoiser (`DenoiseConfig`).
+- **Color & Tone**: DNG 1.7.1 dual-illuminant mired interpolation, `ForwardMatrix` (preferred) / `ColorMatrix` + Bradford chromatic adaptation, `ProfileGainTableMap`, `ProfileHueSatMap` & `ProfileLookTable` (3D ProPhoto HSV LUT), `BaselineExposure` + user EV, `ProfileToneCurve` PCHIP spline or `zentone` (`AgX`, `FilmicSpline`, `Hable`, `Aces`), gamut soft-clip, `OutputPrimaries` (`Srgb`, `DisplayP3`, `Bt2020`), `linear-srgb` transfer, crop, EXIF orientation 1–8, and `zenpixels::PixelBuf` with measured `ExactDepth` / `FloatClaims`.
 
-### ForwardMatrix path
-When DNG ForwardMatrix is available (common), use it instead of inverting ColorMatrix. More numerically stable and what the DNG spec recommends.
+### Integration & Quality
+- `zencodec 0.2` adapter (`DNG_FORMAT`, `RAW_FORMAT`, `RawDecoderConfig`, `OrientationHint`, `RawIncremental` admission, `estimate_decode_resources`, optional `inventory`).
+- Cooperative cancellation & progress via `how-far` (`<= 20 ms` latency), traced errors via `whereat::At`, `wasm32` (`+simd128`) support, and `zenbench` benchmark suite.
 
-### Dual-illuminant interpolation
-Most DNG profiles have two illuminant calibrations. Interpolate in mired space based on scene CCT from AsShotNeutral. Without this, tungsten-lit scenes render with wrong colors.
+## Planned / Future
 
-## Phase 2: Smartphone DNGs (High Impact)
+### Additional Camera Formats & Variants
+- Additional TIFF-EP variants (Hasselblad `.3fr`, Phase One `.iiq`, Kodak `.dcr`, Epson `.erf`, Sigma, Samsung SRW).
+- Nikon Lossy/Lossless 14-bit edge cases and newer split-compressed vendor variants as verified CC0 samples become available.
+- Expanded `BuiltinCameraDb` empirical sensor geometry and optional ColorChecker-calibrated camera profiles.
 
-### DNG OpcodeList2: lens shading tables (`GainMap`, opcode 9)
-Smartphones embed spatially-varying lens shading tables (the DNG `GainMap` opcode) for lens shading correction. Without this processing, smartphone DNG renders have dark corners and uneven color. (This is the DNG opcode, unrelated to the ISO 21496-1 / Apple HDR gain map.)
+### Streaming & Memory Footprint
+- Bounded-memory row/strip streaming decode for very large (100+ MP) medium-format files where the container layout permits sequential strip reads without buffering the entire sensor plane.
 
-This is the single most impactful missing feature for real-world DNG processing.
+### Performance & SIMD
+- `#[attune]` SIMD vectorization for `Mlri`, 6×6 X-Trans directional passes, wavelet denoising, and 4×4 Catmull-Rom warp resampling.
+- Cross-ISA profiling and tuning on Apple Silicon (NEON), Linux aarch64 (Neoverse), AVX-512 (`+v4`), and WASM relaxed SIMD.
 
-### DNG OpcodeList2: WarpRectilinear
-Lens distortion correction. Less critical than the lens shading tables but needed for wide-angle smartphone lenses.
-
-## Phase 3: Performance (SIMD)
-
-### SIMD demosaicing
-The demosaic inner loops are embarrassingly parallel per-row. Process 8 pixels at once with f32x8 using archmage dispatch.
-
-Target: 100+ MP/s (5× current scalar speed).
-
-### SIMD color matrix
-The 3×3 matrix multiply in the color pipeline processes one pixel at a time. Batch 8 pixels with SIMD for the matrix-vector multiply.
-
-### Pre-demosaic WB with SIMD
-WB is a per-pixel multiply on Bayer data — ideal for SIMD. Process 8 sensor values at once.
-
-## Phase 4: Quality
-
-### Expose NoiseProfile in RawInfo
-DNG NoiseProfile tag provides per-channel noise model. Expose this for:
-- zenfilters' AdaptiveSharpen noise_floor
-- Auto-tune noise-aware parameter selection
-- Future denoiser integration
-
-### Expose more EXIF metadata
-Currently only orientation is extracted. Add: ISO, exposure time, aperture, focal length, flash, GPS. These inform auto-tuning (ISO → noise level, focal length → lens correction selection).
-
-### BaselineExposure compensation
-DNG BaselineExposure tag specifies an EV offset. Apply it to normalize brightness across different camera models.
-
-### Highlight recovery
-Clipped highlights (sensor values at WhiteLevel) can be partially recovered by leveraging unclipped channels. The green channel clips last due to higher sensitivity — use it to reconstruct missing R/B in clipped regions.
-
-## Phase 5: Advanced Features
-
-### Vignetting correction
-- DNG FixVignetteRadial (opcode 3) when present
-- Lensfun database fallback
-
-### Distortion correction
-- DNG WarpRectilinear (opcode 1)
-- Lensfun PTLens model
-- Requires resampling infrastructure (bilinear/bicubic)
-
-### Streaming decode
-Currently loads entire raw file into memory. For very large files (100+ MP medium format), streaming decode with row-by-row processing would reduce peak memory.
-
-### Linear DNG output
-Write processed images back to DNG format (linear DNG). Useful for archival workflows where the raw data is processed but stored losslessly.
-
-## Rust Ecosystem
-
-### rawloader (current dependency)
-- LGPL-2.1, maintained, v0.37
-- Handles raw parsing for ~30 camera formats
-- Provides black/white levels, WB, color matrix, CFA, crop
-- Does NOT provide: demosaic, color pipeline, DNG metadata beyond basics
-
-### rawler / dnglab
-- LGPL-2.1, active development, 500+ cameras
-- Full DNG reading AND writing
-- Could replace rawloader for broader format support
-- API not yet stable
-
-### Potential future: own TIFF/DNG parser
-zentiff already handles TIFF. Extending it for DNG-specific tags would eliminate the rawloader dependency for DNG files while keeping rawloader for vendor RAW formats (CR2, NEF, ARW, etc.).
-
-## Test Data
-
-`/mnt/v/input/fivek/dng/` — 5,000 DNG files from MIT-Adobe FiveK dataset covering Canon, Nikon, Leica, Olympus, Fuji, Panasonic, and more. Expert-retouched versions in `/mnt/v/input/fivek/expert_c/` for quality comparison.
+### Output & Authoring
+- Linear DNG writer for lossless archival export.
+- Optional dual-demosaic blending (detail-preserving directional demosaic in high-contrast regions blended with smoother interpolation in flat regions).
+- External lens-profile adapter hooks over `zenraw_cameras::LensCorrection` for non-DNG cameras that omit embedded distortion/vignette opcodes.
