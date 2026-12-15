@@ -6,7 +6,7 @@
 # impls omitted; re-export duplicates annotated `[also: path]`.
 # DO NOT EDIT BY HAND — commit regenerated changes with the code.
 #
-# files: zenraw.txt 98 lines (supported surface) | zenraw.features.txt 23 added (features: apple,deflate,exif,inventory,jpeg,jxl,nikon-he,std,xmp,zencodec) | zenraw.internal.txt 1 lines (2 hidden + 0 excluded-feature)
+# files: zenraw.txt 98 lines (supported surface) | zenraw.features.txt 23 added (features: apple,deflate,exif,inventory,nikon-he,std,xmp,zencodec) | zenraw.internal.txt 1 lines (2 hidden + 0 excluded-feature)
 
 ## summary
 #

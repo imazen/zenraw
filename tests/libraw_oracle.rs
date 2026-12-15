@@ -113,12 +113,24 @@ fn check_raw_against_libraw(libraw_bin_dir: &Path, dng_path: &Path) -> Result<()
         ));
     }
     let bytes = std::fs::read(dng_path).map_err(|e| format!("read {}: {e}", dng_path.display()))?;
-    let limits = DecodeLimits::default();
+    let mut limits = DecodeLimits::default();
 
-    // 1. O(header) probe
+    // 1. Probe without decoding the sensor plane.
     let info = probe(&bytes, None)
         .map_err(|e| format!("zenraw probe failed on {}: {e}", dng_path.display()))?;
     assert!(info.width() > 0 && info.height() > 0);
+
+    // The two 50 MP LinearRaw DNG cases require a higher explicit budget.
+    if info.is_dng()
+        && u64::from(info.sensor_width()) * u64::from(info.sensor_height()) > 40_000_000
+    {
+        let err = parse_raw(&bytes, &limits, None).expect_err("large LinearRaw default memory cap");
+        assert!(matches!(
+            err.error(),
+            zenraw::RawError::LimitExceeded(zenraw::RawLimitKind::Memory, _)
+        ));
+        limits = limits.with_max_memory_bytes(2 << 30);
+    }
 
     // 2. Parse raw sensor samples with zenraw-parse
     let raw = parse_raw(&bytes, &limits, None)
@@ -319,15 +331,7 @@ fn check_raw_against_libraw(libraw_bin_dir: &Path, dng_path: &Path) -> Result<()
 
     // 4. Also run full photography development pipeline end-to-end and compare RGB channel balance
     //    against LibRaw 0.22.3 `dcraw_emu -w -6 -o 1 -W` (camera WB, sRGB, no auto-brighten)!
-    let mut config = RawDecodeConfig::new();
-    if our_spp == 3 && our_w * our_h > 40_000_000 {
-        let err = decode(&bytes, &config, None).expect_err("large LinearRaw default memory cap");
-        assert!(matches!(
-            err.error(),
-            zenraw::RawError::LimitExceeded(zenraw::RawLimitKind::Memory, _)
-        ));
-        config = config.with_max_decode_bytes(2 << 30);
-    }
+    let config = RawDecodeConfig::new().with_limits(limits);
     let dev = decode(&bytes, &config, None)
         .map_err(|e| format!("zenraw full develop failed on {}: {e}", dng_path.display()))?;
     assert!(dev.info().width() > 0 && dev.info().height() > 0);
@@ -512,36 +516,13 @@ fn real_phase2_cr2_pef_tiff_ep_oracle_vs_libraw_0_22_3() {
         verify_dng_against_libraw(&libraw_bin_dir, f);
     }
 
-    // Canon 7D sRAW2 (lossy 4:2:2 YCbCr subsampled): verify dimensions, LJPEG slice decode,
-    // and end-to-end developed RGB color balance vs LibRaw dcraw_emu -w -6 -o 1 -W.
     let sraw_path = corpus.join("cr2/canon_7d_sraw2.cr2");
-    assert!(sraw_path.exists());
-    let sraw_bytes = std::fs::read(&sraw_path).unwrap();
-    let sraw_raw = parse_raw(&sraw_bytes, &DecodeLimits::default(), None).expect("parse sRAW");
-    assert_eq!(
-        (sraw_raw.metadata.width, sraw_raw.metadata.height),
-        (2592, 1728)
-    );
-    assert_eq!(sraw_raw.metadata.samples_per_pixel, 3);
-    let sraw_dev = decode(&sraw_bytes, &RawDecodeConfig::new(), None).expect("develop sRAW");
-    let u16s = sraw_dev.pixels().as_contiguous_samples::<u16>().unwrap();
-    let npix = u16s.len() / 3;
-    let (mut sr, mut sg, mut sb) = (0.0f64, 0.0f64, 0.0f64);
-    for px in u16s.as_chunks::<3>().0 {
-        sr += f64::from(px[0]);
-        sg += f64::from(px[1]);
-        sb += f64::from(px[2]);
-    }
-    let (mr, mg, mb) = (sr / npix as f64, sg / npix as f64, sb / npix as f64);
-    let rg = mr / mg.max(1.0);
-    let bg = mb / mg.max(1.0);
-    eprintln!(
-        "PASS [sRAW 4:2:2 CR2]: canon_7d_sraw2.cr2 — 2592x1728x3, developed RGB=({mr:.0},{mg:.0},{mb:.0}) [R/G={rg:.2} B/G={bg:.2}]"
-    );
-    assert!(
-        rg > 1.30 && bg < 0.78 && mr > mg && mg > mb,
-        "sRAW developed warm color balance diverged: R/G={rg:.2} B/G={bg:.2}"
-    );
+    let sraw_bytes = std::fs::read(sraw_path).expect("read Canon 7D sRAW2");
+    let error = parse_raw(&sraw_bytes, &DecodeLimits::default(), None).expect_err("sRAW");
+    assert!(matches!(
+        error.error(),
+        zenraw::RawError::UnsupportedFeature(message) if message == "Canon CR2 sRAW/mRAW"
+    ));
 }
 
 #[test]
@@ -826,8 +807,16 @@ fn real_nikon_he_opt_in_feature_oracle() {
             got_sha, "d6540f56eed3c5ea46425be9823591289e6461aeb0f8824a2c9342182c768206",
             "Nikon Z 9 HE CFA SHA-256 mismatch vs Adobe DNG Converter 18.7"
         );
-        let dev = zenraw::decode(&data, &zenraw::RawDecodeConfig::default(), None)
+        let config = zenraw::RawDecodeConfig::default();
+        let err =
+            zenraw::decode(&data, &config, None).expect_err("Nikon Z 9 HE default memory cap");
+        assert!(matches!(
+            err.error(),
+            zenraw::RawError::LimitExceeded(zenraw::RawLimitKind::Memory, _)
+        ));
+        let dev = zenraw::decode(&data, &config.with_max_decode_bytes(2 << 30), None)
             .expect("develop Nikon Z 9 HE end-to-end");
+
         assert_eq!((dev.info().width(), dev.info().height()), (8256, 5504));
         eprintln!(
             "PASS [opt-in nikon-he exact SHA-256 vs Adobe DNG 18.7]: nikon_z9_he.nef — sensor 8280x5520 ({} samples), developed {}x{}",

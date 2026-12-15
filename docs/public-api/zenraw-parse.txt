@@ -6,7 +6,7 @@
 # impls omitted; re-export duplicates annotated `[also: path]`.
 # DO NOT EDIT BY HAND — commit regenerated changes with the code.
 #
-# files: zenraw-parse.txt 985 lines (supported surface) | zenraw-parse.features.txt 0 added (features: deflate,jpeg,jxl,nikon-he,std) | zenraw-parse.internal.txt 19 lines (19 hidden + 0 excluded-feature)
+# files: zenraw-parse.txt 985 lines (supported surface) | zenraw-parse.features.txt 0 added (features: deflate,nikon-he,std) | zenraw-parse.internal.txt 19 lines (19 hidden + 0 excluded-feature)
 
 ## summary
 #

@@ -1,5 +1,5 @@
 # zenraw-parse public API — additions from non-default features
-# features: deflate,jpeg,jxl,nikon-he,std
+# features: deflate,nikon-he,std
 # (regenerated on every `cargo test` by zenutils-apidoc; ZEN_API_DOC=check verifies, =off skips).
 # Encodings: crate-name prefix stripped; auto traits collapse to a
 # count + exceptions; trait impls collapse to one roster line per
