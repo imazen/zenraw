@@ -331,6 +331,9 @@ mod tests {
 
     #[test]
     fn diffusion_tiers_preserve_scalar_sweep_bits() {
+        // The dispatch permutation tests temporarily disable tokens process-wide.
+        #[cfg(feature = "std")]
+        let _guard = archmage::testing::lock_token_testing();
         let (w, h) = (13, 9);
         let mask: Vec<u8> = (0..w * h)
             .map(|i| {
