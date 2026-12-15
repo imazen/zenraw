@@ -1355,7 +1355,12 @@ fn unpack_u16_block(
         .ok_or_else(|| at!(ParseError::OutOfMemory("row bit count overflow".into())))?
         .div_ceil(8);
 
-    let mut scratch = alloc::vec![0u16; row_samples];
+    let copy_samples = copy_w * spp;
+    let mut scratch = if copy_samples < row_samples {
+        alloc::vec![0u16; row_samples]
+    } else {
+        Vec::new()
+    };
     for r in 0..copy_h {
         if (r & 31) == 0 {
             pulse.check().map_err(|e| at!(ParseError::from(e)))?;
@@ -1366,12 +1371,20 @@ fn unpack_u16_block(
                 "uncompressed strip/tile truncated".into()
             ))
         })?;
-        unpack_u16_row(row_src, &mut scratch, bps, bo)?;
-        if predictor == tags::PREDICTOR_HORIZONTAL_DIFF {
-            undo_horizontal_diff_u16(&mut scratch, spp);
-        }
         let dst_off = ((y0 + r) * img_w + x0) * spp;
-        out[dst_off..dst_off + copy_w * spp].copy_from_slice(&scratch[..copy_w * spp]);
+        let dst = &mut out[dst_off..dst_off + copy_samples];
+        let unpacked = if copy_samples == row_samples {
+            &mut *dst
+        } else {
+            scratch.as_mut_slice()
+        };
+        unpack_u16_row(row_src, unpacked, bps, bo)?;
+        if predictor == tags::PREDICTOR_HORIZONTAL_DIFF {
+            undo_horizontal_diff_u16(unpacked, spp);
+        }
+        if copy_samples < row_samples {
+            dst.copy_from_slice(&scratch[..copy_samples]);
+        }
     }
     Ok(())
 }
