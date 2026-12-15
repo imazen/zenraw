@@ -43,4 +43,5 @@ std = [
     "magetypes/std",
     "magemath/std",
 ]
+avx512 = ["archmage/avx512", "magetypes/avx512"]
 _dev = ["archmage/testable_dispatch"]

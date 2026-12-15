@@ -83,6 +83,7 @@ xmp = []
 apple = ["exif", "xmp"]
 zencodec = ["std", "dep:zencodec"]
 inventory = ["zencodec", "dep:zenmeta"]
+avx512 = ["zenraw-develop/avx512"]
 _dev = ["zenraw-develop/_dev"]
 
 [profile.test]

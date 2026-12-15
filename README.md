@@ -98,6 +98,7 @@ The pure-Rust parsers in [`zenraw-parse`](https://github.com/imazen/zenraw/tree/
 | Feature | Default | Description |
 |---|---|---|
 | `std` | yes | Standard library integration (core crates work in `no_std + alloc` without it) |
+| `avx512` | no | Enable the x86 V4 tier for opponent-color highlight reconstruction on supported CPUs |
 | `nikon-he` | no | Opt-in Nikon Z8/Z9 High Efficiency (HE) decoding via `ticoraw` |
 | `exif` | no | Pure-Rust `no_std` EXIF/DNG metadata & embedded JPEG preview extraction (`zenraw::exif`) |
 | `xmp` | no | Pure-Rust `no_std` XMP packet locator and property extraction (`zenraw::xmp`) |

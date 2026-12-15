@@ -14,6 +14,7 @@
 //! `#![forbid(unsafe_code)]`, fallible allocations, cooperative `how_far::Pulse` cancellation.
 
 use alloc::vec::Vec;
+use archmage::prelude::*;
 use whereat::at;
 use zenraw_parse::AllocPref;
 
@@ -136,8 +137,7 @@ fn reconstruct_opponent_inpaint(
     // Build compact clip mask (`0` = clean, `1` = 1-2 channels clipped or >min_clip, `2` = all 3 clipped)
     // and collect indices of pixels needing opponent-chroma diffusion.
     let mut mask: Vec<u8> = alloc_zeroed(alloc_pref, true, n)?;
-    let mut opp_c1: Vec<f32> = alloc_zeroed(alloc_pref, true, n)?;
-    let mut opp_c2: Vec<f32> = alloc_zeroed(alloc_pref, true, n)?;
+    let mut chroma: Vec<[f32; 2]> = alloc_zeroed(alloc_pref, true, n)?;
     let mut active_pixels: Vec<u32> = Vec::new();
 
     for batch_start in (0..n).step_by(1 << 16) {
@@ -156,27 +156,21 @@ fn reconstruct_opponent_inpaint(
             let sat_cnt = u8::from(sat_r) + u8::from(sat_g) + u8::from(sat_b);
 
             if sat_cnt == 0 && r.max(g).max(bl) <= min_clip {
-                opp_c1[i] = c1;
-                opp_c2[i] = c2;
+                chroma[i] = [c1, c2];
             } else if sat_cnt == 3 {
                 mask[i] = 2;
-                opp_c1[i] = 0.0;
-                opp_c2[i] = 0.0;
                 active_pixels.push(i as u32);
             } else if sat_cnt > 0 {
                 // At least one channel genuinely hit saturation -> its raw `(c1, c2)` is
                 // magenta/cyan corrupted; seed at neutral `(0, 0)` so diffusion pulls ONLY
                 // clean unclipped chromaticity inward from the surrounding boundary!
                 mask[i] = 1;
-                opp_c1[i] = 0.0;
-                opp_c2[i] = 0.0;
                 active_pixels.push(i as u32);
             } else {
                 // Unclipped pixel above `min_clip` (e.g., bright warm/cool highlight where
                 // boosted R/B is still below its own ceiling) -> keep authentic chroma!
                 mask[i] = 0;
-                opp_c1[i] = c1;
-                opp_c2[i] = c2;
+                chroma[i] = [c1, c2];
             }
         }
     }
@@ -185,58 +179,11 @@ fn reconstruct_opponent_inpaint(
         return Ok(());
     }
 
-    // Multi-pass alternating-order Gauss-Seidel opponent-chroma diffusion strictly over
-    // clipped pixels (zero extra scratch buffers, 2× faster convergence than Jacobi).
-    const DIFFUSE_ITERS: usize = 12;
     if width >= 3 && height >= 3 {
-        for iter in 0..DIFFUSE_ITERS {
-            pulse.check().map_err(|r| at!(DevelopError::from(r)))?;
-            let rev = (iter & 1) != 0;
-            let len = active_pixels.len();
-            for step in 0..len {
-                let i = active_pixels[if rev { len - 1 - step } else { step }] as usize;
-                let row = i / width;
-                let col = i - row * width;
-
-                let mut s1 = 0.0f32;
-                let mut s2 = 0.0f32;
-                let mut ws = 0.0f32;
-
-                // Gentle neutral anchor inside deeply saturated 3-channel cores (`mask == 2`)
-                if mask[i] == 2 {
-                    ws += 0.35;
-                }
-
-                let mut accum = |ni: usize| {
-                    let w = match mask[ni] {
-                        0 => 3.0f32, // Unclipped boundary pixel: authoritative scene hue
-                        1 => 1.0,    // Partially clipped pixel
-                        _ => 0.25,   // Fully clipped core
-                    };
-                    s1 += w * opp_c1[ni];
-                    s2 += w * opp_c2[ni];
-                    ws += w;
-                };
-
-                if row > 0 {
-                    accum(i - width);
-                }
-                if row + 1 < height {
-                    accum(i + width);
-                }
-                if col > 0 {
-                    accum(i - 1);
-                }
-                if col + 1 < width {
-                    accum(i + 1);
-                }
-
-                if ws > 0.0 {
-                    opp_c1[i] = s1 / ws;
-                    opp_c2[i] = s2 / ws;
-                }
-            }
-        }
+        attuned!(
+            diffuse_chroma(width, height, &mask, &active_pixels, &mut chroma, pulse),
+            [_v4_t(cfg(avx512)), _v3_t, _neon_t, _wasm128_t, _scalar_t]
+        )?;
     }
 
     // Reconstruct clipped pixels from diffused opponent chroma `(C1, C2)` + unclipped channel luminance `Y`
@@ -254,19 +201,16 @@ fn reconstruct_opponent_inpaint(
             let sat_g = g >= thr[1];
             let sat_b = bl >= thr[2];
 
+            let [c1, c2] = chroma[i];
             if mask[i] == 2 {
                 // All 3 channels clipped: smooth neutral rolloff preserving peak brightness
-                let c1 = opp_c1[i] * 0.2;
-                let c2 = opp_c2[i] * 0.2;
-                let (nr, ng, nb) = opp_to_rgb(c_max, c1, c2);
+                let (nr, ng, nb) = opp_to_rgb(c_max, c1 * 0.2, c2 * 0.2);
                 rgb[b] = nr.max(min_clip);
                 rgb[b + 1] = ng.max(min_clip);
                 rgb[b + 2] = nb.max(min_clip);
                 continue;
             }
 
-            let c1 = opp_c1[i];
-            let c2 = opp_c2[i];
             let (orig_y, _, _) = rgb_to_opp(r, g, bl);
 
             // Estimate true luminance Y from the UNCLIPPED channel(s) plus diffused chroma!
@@ -317,9 +261,180 @@ fn reconstruct_opponent_inpaint(
     Ok(())
 }
 
+/// Alternating Gauss-Seidel sweeps reuse just-updated neighbors. Pack the
+/// independent chroma sums into lanes of a single pixel.
+#[attune(_*_t, define(f32x4), +v4(cfg(avx512)))]
+fn diffuse_chroma(
+    token: Token,
+    width: usize,
+    height: usize,
+    mask: &[u8],
+    active: &[u32],
+    chroma: &mut [[f32; 2]],
+    pulse: &dyn how_far::Pulse,
+) -> Result<()> {
+    let len = active.len();
+    for pass in 0..12 {
+        let reverse = (pass & 1) != 0;
+        let mut row_start = 0;
+        let mut row_end = 0;
+        let mut has_above = false;
+        let mut has_below = false;
+        for step in 0..len {
+            if (step & ((1 << 15) - 1)) == 0 {
+                pulse.check().map_err(|r| at!(DevelopError::from(r)))?;
+            }
+            let i = active[if reverse { len - 1 - step } else { step }] as usize;
+            if i < row_start || i >= row_end {
+                let row = i / width;
+                row_start = row * width;
+                row_end = row_start + width;
+                has_above = row != 0;
+                has_below = row + 1 < height;
+            }
+
+            let mut ws = if mask[i] == 2 { 0.35 } else { 0.0 };
+            let mut sum = f32x4::zero_t(token);
+            let mut accum = |neighbor: usize| {
+                const WEIGHT: [f32; 4] = [3.0, 1.0, 0.25, 0.25];
+                let weight = WEIGHT[usize::from(mask[neighbor] & 3)];
+                let [c1, c2] = chroma[neighbor];
+                let vector = f32x4::from_array_t(token, [c1, c2, 0.0, 0.0]);
+                sum += f32x4::splat_t(token, weight) * vector;
+                ws += weight;
+            };
+            // Keep the original top, bottom, left, right addition order.
+            if has_above {
+                accum(i - width);
+            }
+            if has_below {
+                accum(i + width);
+            }
+            if i > row_start {
+                accum(i - 1);
+            }
+            if i + 1 < row_end {
+                accum(i + 1);
+            }
+            if ws > 0.0 {
+                let [c1, c2, _, _] = (sum / f32x4::splat_t(token, ws)).to_array();
+                chroma[i] = [c1, c2];
+            }
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn diffusion_tiers_preserve_scalar_sweep_bits() {
+        let (w, h) = (13, 9);
+        let mask: Vec<u8> = (0..w * h)
+            .map(|i| {
+                if i / w == 3 {
+                    0
+                } else {
+                    ((i + i / 5) % 3) as u8
+                }
+            })
+            .collect();
+        let active: Vec<u32> = (0..w * h)
+            .filter(|&i| mask[i] != 0)
+            .map(|i| i as u32)
+            .collect();
+        let source: Vec<[f32; 2]> = (0..w * h)
+            .map(|i| {
+                [
+                    (i as f32 - 67.0) * f32::from_bits(0x3b91_508f),
+                    if i % 3 == 1 {
+                        -0.0
+                    } else {
+                        (33.0 - i as f32) * 0.013
+                    },
+                ]
+            })
+            .collect();
+        let mut expected = source.clone();
+        for pass in 0..12 {
+            for step in 0..active.len() {
+                let i = active[if pass % 2 == 0 {
+                    step
+                } else {
+                    active.len() - 1 - step
+                }] as usize;
+                let row = i / w;
+                let col = i % w;
+                let mut sum = [0.0f32; 2];
+                let mut weights = if mask[i] == 2 { 0.35 } else { 0.0 };
+                let neighbors = [
+                    (row > 0).then(|| i - w),
+                    (row + 1 < h).then_some(i + w),
+                    (col > 0).then(|| i - 1),
+                    (col + 1 < w).then_some(i + 1),
+                ];
+                for neighbor in neighbors.into_iter().flatten() {
+                    let weight = [3.0, 1.0, 0.25][usize::from(mask[neighbor])];
+                    sum[0] += weight * expected[neighbor][0];
+                    sum[1] += weight * expected[neighbor][1];
+                    weights += weight;
+                }
+                expected[i] = [sum[0] / weights, sum[1] / weights];
+            }
+        }
+        let verify = |name, kernel: &dyn Fn(&mut [[f32; 2]]) -> Result<()>| {
+            let mut result = source.clone();
+            kernel(&mut result).unwrap();
+            for (i, (actual, reference)) in result.into_iter().zip(&expected).enumerate() {
+                assert_eq!(
+                    actual.map(f32::to_bits),
+                    reference.map(f32::to_bits),
+                    "{name}, pixel {i}"
+                );
+            }
+        };
+        verify("scalar", &|chroma| {
+            diffuse_chroma_scalar_t(ScalarToken, w, h, &mask, &active, chroma, &how_far::NoPulse)
+        });
+        #[cfg(target_arch = "x86_64")]
+        if let Some(token) = X64V3Token::summon() {
+            verify("V3", &|chroma| {
+                diffuse_chroma_v3_t(token, w, h, &mask, &active, chroma, &how_far::NoPulse)
+            });
+        }
+        #[cfg(all(target_arch = "x86_64", feature = "avx512"))]
+        if let Some(token) = X64V4Token::summon() {
+            verify("V4", &|chroma| {
+                diffuse_chroma_v4_t(token, w, h, &mask, &active, chroma, &how_far::NoPulse)
+            });
+        }
+        #[cfg(target_arch = "aarch64")]
+        verify("NEON", &|chroma| {
+            diffuse_chroma_neon_t(
+                NeonToken::summon().expect("NEON"),
+                w,
+                h,
+                &mask,
+                &active,
+                chroma,
+                &how_far::NoPulse,
+            )
+        });
+        #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+        verify("WASM128", &|chroma| {
+            diffuse_chroma_wasm128_t(
+                Wasm128Token::summon().expect("WASM128"),
+                w,
+                h,
+                &mask,
+                &active,
+                chroma,
+                &how_far::NoPulse,
+            )
+        });
+    }
 
     #[test]
     fn opponent_inpaint_eliminates_magenta_cast_and_preserves_unclipped_frames() {
