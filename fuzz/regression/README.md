@@ -12,5 +12,4 @@ To add a seed:
    for organization) with a descriptive name.
 4. Re-run the regression harness to confirm it passes on the fix.
 
-Per CLAUDE.md "Fuzz Corpus & Crash Storage": the working fuzz corpus and
-unminimized crashes live in `/mnt/v/fuzzes/zenraw/`, NOT in git.
+The working fuzz corpus and unminimized crashes live outside the repository (not in git).

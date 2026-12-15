@@ -1,0 +1,47 @@
+[package]
+name = "zenraw-develop"
+version = "0.4.0"
+edition = "2024"
+rust-version = "1.93"
+license = "AGPL-3.0-only OR LicenseRef-Imazen-Commercial"
+description = "Pure-Rust RAW image development pipeline (DNG opcodes, RCD/MLRI demosaic, DNG 1.7.1 color science, tone mapping)"
+categories = ["multimedia::images"]
+keywords = ["raw", "dng", "demosaic", "rcd", "color"]
+repository = "https://github.com/imazen/zenraw"
+readme = "README.md"
+exclude = [
+    "/tests/**",
+    "/benches/**",
+    "/examples/**",
+    "/docs/**",
+]
+
+[dependencies]
+zenraw-parse = { path = "../zenraw-parse", version = "0.4.0", default-features = false }
+thiserror = { version = "2.0.21", default-features = false }
+whereat = { version = "0.1.5", default-features = false }
+enough = { version = "0.4.5", default-features = false }
+how-far = { version = "0.1.0", default-features = false }
+bytemuck = { version = "1.25.2", features = ["extern_crate_alloc"] }
+zenpixels = { version = "0.6.0", default-features = false }
+linear-srgb = { version = "0.7.1", default-features = false }
+zentone = { version = "0.3.0", default-features = false }
+archmage = { version = "0.9.33", default-features = false }
+magetypes = { version = "0.9.33", default-features = false }
+magemath = { version = "0.1.1", default-features = false }
+
+[features]
+default = ["std"]
+std = [
+    "zenraw-parse/std",
+    "enough/std",
+    "whereat/std",
+    "zenpixels/std",
+    "linear-srgb/std",
+    "zentone/std",
+    "archmage/std",
+    "magetypes/std",
+    "magemath/std",
+]
+avx512 = ["archmage/avx512", "magetypes/avx512"]
+_dev = ["archmage/testable_dispatch"]

@@ -4,6 +4,48 @@
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-14
+
+Complete pure-Rust rewrite into a 4-crate `#![forbid(unsafe_code)]`, `#![no_std]` + `alloc` workspace, replacing all third-party RAW decoder backends (`rawloader`, `rawler`, `darktable-cli`, `kamadak-exif`) with native in-process format parsers and a DNG-aware photography development pipeline.
+
+### Highlights & Architecture
+
+- **Four-crate modular workspace:**
+  - `zenraw-parse` — `#![no_std]` + `alloc` TIFF/BigTIFF/RAF/MakerNote container, LJPEG-92, DNG opcode, EXIF, XMP, Apple gain-map, and manufacturer bitstream decoders.
+  - `zenraw-cameras` — Dependency-injected `CameraDb` trait, built-in camera matrix/black-level/crop specs, parametric lens correction descriptors, and runtime Adobe `.dcp` profile reader (`parse_dcp`).
+  - `zenraw-develop` — `#![no_std]` + `alloc` SIMD photography development pipeline (`archmage` `#[attune]` + `magetypes` + `magemath` + `zentone` 0.3 + `linear-srgb` 0.7).
+  - `zenraw` — High-level facade (`probe`, `parse_raw`, `decode`, `decode_with_db`), feature-gated metadata (`exif`, `xmp`, `apple`), and `zencodec` 0.2 / `inventory` integration.
+- **Native camera format parsers (90 zero-LSB sensor comparisons against LibRaw 0.22.3):**
+  - **Adobe DNG:** Uncompressed 8–16-bit, LJPEG-92 (8–16-bit tiled/striped, 1/3-spp including Apple ProRAW 10-bit), monochrome `LinearRaw`, `ProfileGainTableMap`, `OpcodeList1/2/3`, odd `ActiveArea` CFA/black-level alignment, and D65 daylight fallback when `AsShotNeutral`/`AsShotWhiteXY` are absent.
+  - **Canon CR2:** 12/14-bit sliced LJPEG-92 Bayer, optical black and Canon MakerNote WB.
+  - **Nikon NEF:** 12/14-bit uncompressed, Lossy1, Lossy2, and Lossless Huffman; opt-in Nikon High Efficiency HE behind default-off `nikon-he` feature (`ticoraw`).
+  - **Sony ARW:** ARW 1.0 (DSLR-A100 MRW), ARW 2.x 12/14-bit lossy (including zero-origin `0x7010` tone curve knots) & uncompressed, ARW 4.0 lossless tiled Bayer & YCbCr, encrypted SR2SubIFD.
+  - **Fujifilm RAF:** 12/14-bit uncompressed Bayer & X-Trans I/II, lossless compressed IS X-Trans III/IV.
+  - **Panasonic/Leica RW2/RWL:** V4 block compression.
+  - **Olympus/OM System ORF:** 12-bit interlaced (`IIRS`) and 12-bit predictive compressed (`IIRO`).
+  - **Pentax PEF & TIFF-EP/Leaf MOS:** 12/14-bit packed and lossless Huffman PEF; Leaf Aptus MOS lossless JPEG sensor data and PKTS metadata.
+- **Photography development pipeline (`zenraw-develop`):**
+  - Supports selected operations in `OpcodeList1` (pre-linearization), `OpcodeList2` (linear sensor), and `OpcodeList3` (post-demosaic), including `WarpRectilinear`, `WarpFisheye`, `GainMap`, `FixVignetteRadial` and bad-pixel corrections.
+  - Demosaic algorithms: SIMD **Ratio-Corrected Demosaicing (`DemosaicMethod::Rcd`, default)** and **LMMSE + Guided Residual Interpolation (`DemosaicMethod::Mlri`)** for Bayer; 4-axis directional and 2-pass homogeneity-guided demosaic for 6×6 Fujifilm X-Trans; fast `Bilinear`.
+  - Opponent-color highlight reconstruction (`HighlightMode::Reconstruct` / `Clip` / `Unclip`) and `NoiseProfile`-driven undecimated À-Trous wavelet denoiser (`DenoiseConfig`).
+  - `RawDecodeConfig::fast()` and `DevelopConfig::fast()` use highlight clipping and a linear tone response before the output transfer. The default retains highlight reconstruction and uses AgX when no DNG profile curve is available.
+  - DNG 1.7.1 dual-illuminant mired solver with preferred `ForwardMatrix` and fallback `ColorMatrix` + Bradford chromatic adaptation, `ProfileHueSatMap` & `ProfileLookTable` 3D HSV LUTs, `ProfileGainTableMap`, `zentone` 0.3 tone mapping (`AgX`, `FilmicSpline`, `Hable`, `Narkowicz`, PCHIP `ProfileToneCurve`), and `OutputMode::DevelopU8` (8-bit sRGB) alongside `Develop` (16-bit sRGB), `Linear`, `LinearExtended`, and `CameraRaw`.
+- **Metadata, `zencodec`, cancellation & verification:**
+  - Pure-Rust `#![no_std]` + `alloc` `zenraw::exif` (`read_metadata`, `extract_dng_preview`, `is_ampf`), `zenraw::xmp`, and hardened `zenraw::apple::extract_gain_map` (eliminating `kamadak-exif`).
+  - Native `zenraw::inventory` walker on `zenmeta::ifd::walk` (`DecodeJob::inventory`), `zencodec` 0.2 `At<CodecError>` error envelope preserving `ErrorCategory` across `dyn` erasure, `estimate_decode_resources` for frame-buffer memory and serial decode time, and 0-LSB pixel parity across one-shot, `push_decoder`, and chunked `RawIncremental`.
+  - Cooperative `how-far` cancellation with a 20 ms checkpoint test on 1 MP Bayer and X-Trans fixtures. The error types implement `enough::AsStopReason`.
+  - The 1 GiB default working-memory budget includes TIFF directories, copied metadata, codec scratch, and live sensor, RGB and output buffers. Nikon NRW, Nikon HE*, Sony SRF/SR2 and Fujifilm compressed Bayer RAF return typed unsupported errors.
+  - **Performance:** Nikon NEF word refills and Huffman prefix decoding reduce sensor latency. Full-width DNG rows unpack directly into the sensor buffer. Highlight reconstruction uses SIMD while preserving the original sweep order and pixel values. See the [development preset comparison](https://github.com/imazen/zenraw#development-presets).
+  - **Fuzzing & portability:** 15 ASAN `libFuzzer` targets covering every parser, metadata extractor, and `inventory` (6.6M+ runs, 0 crashes/panics); verified on `wasm32-unknown-unknown` (+`simd128`), bare-metal `aarch64-unknown-none`, `thumbv7em-none-eabihf`, `i686`, and `s390x`.
+
+### Breaking changes from 0.3.0
+
+- **Removed features & legacy backends:** `rawloader`, `rawler`, `darktable`, and `ultrahdr` features are removed. The default feature is `std`. Nikon High Efficiency decoding uses the opt-in `nikon-he` feature. Canon CR3 is no longer decoded by `zenraw`. `xmp` is now `no_std` and no longer implies `std`.
+- **Encapsulated structs (private fields + accessors):** `RawInfo` and `RawDecodeOutput` fields are now private with getter methods (`output.pixels()`, `output.into_pixels()`, `output.info()`, `info.width()`, `info.height()`, `info.make()`, `info.model()`, `info.noise_profile()`, etc.).
+- **Demosaic enum variants:** `DemosaicMethod::MalvarHeCutler` is replaced by `DemosaicMethod::Rcd` (default) and `DemosaicMethod::Mlri` (`DemosaicMethod::Bilinear` remains).
+- **Removed legacy modules & error variant:** `zenraw::darktable`, `zenraw::demosaic`, `zenraw::decode`, `zenraw::dng_render`, and `RawError::Dependency` are removed; domain types are re-exported cleanly at the `zenraw` root (`OutputMode`, `OutputPrimaries`, `DemosaicMethod`, `SensorLayout`, `FileFormat`, `DecodeLimits`, `DcpProfile`, `CameraDb`, etc.).
+- **`zencodec` associated error type:** `RawDecoderConfig::Error` / `RawDecodeJob::Error` / `RawDecoder::Error` is now `At<zencodec::CodecError>` (Pattern B) so `ErrorCategory` survives `dyn`-dispatch erasure.
+
 ## [0.3.0] - 2026-12-09
 
 - Adopt published crates.io `zenpixels 0.6`, `zenpixels-convert 0.6.1`, `zencodec 0.2`, `zenmeta 0.1`, `linear-srgb 0.7.1`, `whereat 0.1.5`, `how-far 0.1.0`, and `enough 0.4.5`, dropping all `[patch.crates-io]` git pins.

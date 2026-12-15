@@ -1,100 +1,29 @@
-# zenraw Roadmap
+# zenraw roadmap
 
-Current state: v0.1.0 — functional decoder with bilinear/MHC demosaic, basic color pipeline via rawloader.
+The 0.4 candidate uses native Rust RAW parsers, a development pipeline, and a zencodec adapter. The verified camera formats and variants are in the [README](../README.md#supported-formats).
 
-> **Partially completed.** Several Phase 1 items have been implemented including the rawler backend, DngPipeline with PGTM, and WB-baked ColorMatrix. See architecture.md for current state.
+## Not yet supported
 
-## Phase 1: Correct Colors (High Impact)
+| Format or operation | Work remaining |
+| --- | --- |
+| Panasonic and Leica V5 | Implement V5 decoding and qualify a real sensor plane. [#41](https://github.com/imazen/zenraw/issues/41) |
+| Panasonic and Leica uncompressed RAW | Qualify older packed and unpacked layouts with independent sensor comparisons. [#42](https://github.com/imazen/zenraw/issues/42) |
+| Pentax and TIFF-EP PackBits | Implement standard byte-run decompression. The verified Pentax *ist DL uses the same tag for an ordinary packed 12-bit strip. [#43](https://github.com/imazen/zenraw/issues/43) |
+| DNG second hue/saturation map | Interpolate the two maps by illuminant and verify the developed color. [#44](https://github.com/imazen/zenraw/issues/44) |
+| DNG TrimBounds | Crop in opcode order and carry the resulting origin into later operations. [#45](https://github.com/imazen/zenraw/issues/45) |
+| DNG lossy JPEG | Qualify real RAW tiles against independently decoded samples. [#46](https://github.com/imazen/zenraw/issues/46) |
+| DNG JPEG XL | Qualify real DNG tiles across component layouts and image edges. [#47](https://github.com/imazen/zenraw/issues/47) |
+| Floating-point DNG | Qualify real files and bit-exact floating-point samples. [#48](https://github.com/imazen/zenraw/issues/48) |
+| DNG Deflate | Qualify real sensor rows with the horizontal and floating-point predictors. [#49](https://github.com/imazen/zenraw/issues/49) |
+| Canon CR2 sRAW and mRAW | Verify camera RGB samples and slice handling in both subsampling layouts. [#50](https://github.com/imazen/zenraw/issues/50) |
+| Nikon NRW and HE* | The decoder recognizes and refuses these variants. Qualify both sensor paths against independent samples. [#51](https://github.com/imazen/zenraw/issues/51) |
+| Sony SRF and SR2 | The decoder recognizes the legacy models and refuses their RAW files. Qualify their sensor samples independently of the ARW corpus. [#52](https://github.com/imazen/zenraw/issues/52) |
+| Fujifilm compressed Bayer RAF | The decoder refuses Bayer IS streams. Qualify decoded samples and CFA layout against an independent reader. [#53](https://github.com/imazen/zenraw/issues/53) |
+| Additional TIFF-EP camera formats | Qualify each format and compression beyond the Leaf Aptus MOS witness. [#54](https://github.com/imazen/zenraw/issues/54) |
 
-### Replace MHC with RCD demosaic
-RCD is MIT-licensed, same speed tier, higher directional quality, and darktable's default.
-- Port from https://github.com/LuisSR/RCD-Demosaicing or darktable's `rcd.c`
-- Keep bilinear for thumbnails
-- Keep MHC as an alternative option
+## Later work
 
-### Pre-demosaic white balance
-Currently WB is folded into the post-demosaic color matrix. Applying WB before demosaic improves edge color accuracy — the demosaic algorithm sees balanced channels and makes better interpolation decisions.
-
-### ForwardMatrix path
-When DNG ForwardMatrix is available (common), use it instead of inverting ColorMatrix. More numerically stable and what the DNG spec recommends.
-
-### Dual-illuminant interpolation
-Most DNG profiles have two illuminant calibrations. Interpolate in mired space based on scene CCT from AsShotNeutral. Without this, tungsten-lit scenes render with wrong colors.
-
-## Phase 2: Smartphone DNGs (High Impact)
-
-### DNG OpcodeList2: lens shading tables (`GainMap`, opcode 9)
-Smartphones embed spatially-varying lens shading tables (the DNG `GainMap` opcode) for lens shading correction. Without this processing, smartphone DNG renders have dark corners and uneven color. (This is the DNG opcode, unrelated to the ISO 21496-1 / Apple HDR gain map.)
-
-This is the single most impactful missing feature for real-world DNG processing.
-
-### DNG OpcodeList2: WarpRectilinear
-Lens distortion correction. Less critical than the lens shading tables but needed for wide-angle smartphone lenses.
-
-## Phase 3: Performance (SIMD)
-
-### SIMD demosaicing
-The demosaic inner loops are embarrassingly parallel per-row. Process 8 pixels at once with f32x8 using archmage dispatch.
-
-Target: 100+ MP/s (5× current scalar speed).
-
-### SIMD color matrix
-The 3×3 matrix multiply in the color pipeline processes one pixel at a time. Batch 8 pixels with SIMD for the matrix-vector multiply.
-
-### Pre-demosaic WB with SIMD
-WB is a per-pixel multiply on Bayer data — ideal for SIMD. Process 8 sensor values at once.
-
-## Phase 4: Quality
-
-### Expose NoiseProfile in RawInfo
-DNG NoiseProfile tag provides per-channel noise model. Expose this for:
-- zenfilters' AdaptiveSharpen noise_floor
-- Auto-tune noise-aware parameter selection
-- Future denoiser integration
-
-### Expose more EXIF metadata
-Currently only orientation is extracted. Add: ISO, exposure time, aperture, focal length, flash, GPS. These inform auto-tuning (ISO → noise level, focal length → lens correction selection).
-
-### BaselineExposure compensation
-DNG BaselineExposure tag specifies an EV offset. Apply it to normalize brightness across different camera models.
-
-### Highlight recovery
-Clipped highlights (sensor values at WhiteLevel) can be partially recovered by leveraging unclipped channels. The green channel clips last due to higher sensitivity — use it to reconstruct missing R/B in clipped regions.
-
-## Phase 5: Advanced Features
-
-### Vignetting correction
-- DNG FixVignetteRadial (opcode 3) when present
-- Lensfun database fallback
-
-### Distortion correction
-- DNG WarpRectilinear (opcode 1)
-- Lensfun PTLens model
-- Requires resampling infrastructure (bilinear/bicubic)
-
-### Streaming decode
-Currently loads entire raw file into memory. For very large files (100+ MP medium format), streaming decode with row-by-row processing would reduce peak memory.
-
-### Linear DNG output
-Write processed images back to DNG format (linear DNG). Useful for archival workflows where the raw data is processed but stored losslessly.
-
-## Rust Ecosystem
-
-### rawloader (current dependency)
-- LGPL-2.1, maintained, v0.37
-- Handles raw parsing for ~30 camera formats
-- Provides black/white levels, WB, color matrix, CFA, crop
-- Does NOT provide: demosaic, color pipeline, DNG metadata beyond basics
-
-### rawler / dnglab
-- LGPL-2.1, active development, 500+ cameras
-- Full DNG reading AND writing
-- Could replace rawloader for broader format support
-- API not yet stable
-
-### Potential future: own TIFF/DNG parser
-zentiff already handles TIFF. Extending it for DNG-specific tags would eliminate the rawloader dependency for DNG files while keeping rawloader for vendor RAW formats (CR2, NEF, ARW, etc.).
-
-## Test Data
-
-`/mnt/v/input/fivek/dng/` — 5,000 DNG files from MIT-Adobe FiveK dataset covering Canon, Nikon, Leica, Olympus, Fuji, Panasonic, and more. Expert-retouched versions in `/mnt/v/input/fivek/expert_c/` for quality comparison.
+- Stream rows or strips with bounded memory on large sensors where the container permits sequential reads.
+- Expand camera-profile coverage and qualify external lens profiles.
+- Profile demosaicing, denoising and warp kernels across supported SIMD targets.
+- Add a linear DNG writer and optional dual-demosaic blending.

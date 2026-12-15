@@ -1,74 +1,22 @@
-# Rust Raw Processing Ecosystem
+# Rust RAW Processing Ecosystem
 
-What exists, what's missing, and where zenraw fits.
+Overview of Rust crates in the camera RAW / DNG ecosystem and where `zenraw` fits.
 
-## Existing Crates
+## Peer Crates
 
-### rawloader (zenraw's current dependency)
-- **License:** LGPL-2.1
-- **Status:** Maintained, v0.37, focused and stable
-- **Provides:** Raw data extraction, camera ID, crop, black/white levels, WB multipliers, color matrix, CFA pattern
-- **Does NOT provide:** Demosaicing, color pipeline, DNG writing, advanced DNG metadata
-- **Good for:** Building your own pipeline on extracted raw data
-- **repo:** https://github.com/pedrocr/rawloader
+- **`rawler` / `dnglab`** (https://github.com/dnglab/dnglab): Comprehensive pure-Rust RAW/DNG converter and decoder supporting 500+ cameras, CR3, DNG reading and writing, and a TOML camera database. Great choice when you want a full DNG converter CLI or broad legacy camera coverage.
+- **`rawloader`** (https://github.com/pedrocr/rawloader): Focused, lightweight pure-Rust raw sensor sample extractor (~200 cameras) providing black/white levels, WB multipliers, color matrices, and CFA metadata without a full development pipeline.
+- **`rsraw`** (https://crates.io/crates/rsraw): Safe Rust FFI bindings to the mature C++ LibRaw library for applications that can link native C++ and want LibRaw's extensive camera catalog.
+- **`ticoraw`** (https://crates.io/crates/ticoraw): Compact `#![no_std]` `#![forbid(unsafe_code)]` decoder for Nikon High Efficiency (HE/HE\*) strips — used as an opt-in Cargo feature (`nikon-he`) in `zenraw`.
+- **`bayer`** (https://github.com/wangds/libbayer): Small utility crate for basic Bayer demosaicing (bilinear / nearest-neighbor).
+- **`quickraw`** (https://github.com/RawLabo/quickraw): Compact pure-Rust RAW render library focused on fast integer previews.
+- **`dng`** (https://lib.rs/crates/dng): DNG file writing utilities.
 
-### rawler / dnglab
-- **License:** LGPL-2.1
-- **Status:** Active development, alpha API, 500+ cameras
-- **Provides:** Full DNG reading AND writing, CR3/NEF/ARW/RAF/ORF/RW2 decode, LJPEG/JXL compression, camera database with TOML config, X-Trans support
-- **Caveats:** Pinned at 0.7.2 in zenraw (API stabilizing but not semver-guaranteed), LGPL viral for static linking
-- **repo:** https://github.com/dnglab/dnglab
+## Where `zenraw` Fits
 
-### bayer / libbayer
-- **License:** MIT/Apache-2.0
-- **Provides:** Basic demosaic (bilinear, nearest-neighbor) for 8/16-bit Bayer
-- **Caveats:** No advanced algorithms, small utility crate
-- **repo:** https://github.com/wangds/libbayer
+`zenraw` is built specifically for server-side, embedded, and WASM imaging pipelines inside the Imazen / Zen codec ecosystem:
 
-### quickraw
-- **License:** MIT
-- **Status:** Last update ~2023, possibly unmaintained
-- **Provides:** Pure Rust decode and render, integer math for speed
-- **repo:** https://github.com/RawLabo/quickraw
-
-### rsraw
-- **License:** Wrapper around LibRaw (FFI)
-- **Provides:** Safe Rust bindings to LibRaw's full pipeline
-- **Caveats:** C++ dependency, not pure Rust
-- **crate:** https://crates.io/crates/rsraw
-
-### dng (write-only)
-- **Provides:** DNG file writing utilities
-- **crate:** https://lib.rs/crates/dng
-
-## The Gap
-
-No single pure-Rust crate provides:
-- Modern demosaicing (RCD, AMaZE)
-- Full DNG color model (ForwardMatrix, dual-illuminant interpolation)
-- Noise profiling from DNG metadata
-- Lens correction (DNG opcodes or lensfun)
-- SIMD-accelerated pipeline
-
-rawler/dnglab comes closest but is focused on format conversion, not being a processing library with clean API.
-
-## Where zenraw Fits
-
-zenraw fills the gap: a focused raw processing codec with:
-- Clean public API (decode/probe/is_raw_file)
-- Scene-referred linear output by default
-- Integration with zenpixels/zenfilters ecosystem
-- No unsafe code
-- Cooperative cancellation
-
-The split is: rawloader handles container parsing (LGPL), zenraw handles everything from normalized sensor data onward (processing pipeline owned by us).
-
-## LGPL Considerations
-
-rawloader is LGPL-2.1. For static linking in a non-LGPL product:
-- Dynamic linking is fine (no copyleft trigger)
-- Static linking requires either LGPL compliance or replacing rawloader
-
-Replacement path: zentiff + custom DNG tag parser for DNG files. Keep rawloader for vendor formats (CR2, NEF, ARW) where the format complexity makes reimplementation impractical.
-
-rawler (dnglab) is also LGPL-2.1. Same considerations apply.
+- **End-to-end pure Rust with `#![forbid(unsafe_code)]`** and `#![no_std]` + `alloc` across parsing, camera profile loading, and 12-stage development.
+- **Photography-grade development**: pre-demosaic white balance, SIMD RCD & MLRI Bayer + directional/2-pass X-Trans demosaicing, DNG `OpcodeList1/2/3` (`GainMap`, `FixVignetteRadial`, `WarpRectilinear`, `WarpFisheye`), opponent-color highlight reconstruction, `NoiseProfile`-driven wavelet denoising, full DNG 1.7.1 dual-illuminant color science, `ProfileGainTableMap`, `ProfileHueSatMap`/`LookTable`, and `zentone` tone curves.
+- **Server & pipeline safety**: strict `DecodeLimits` checked before allocation, fallible allocations, cooperative `how-far` cancellation (`<= 20 ms`), `whereat` location-traced errors, `zenpixels::PixelBuf` output, and `zencodec 0.2` trait integration.
+- **Dependency-injected camera metadata**: `CameraDb` trait + runtime Adobe `.dcp` loading rather than bundling a monolithic external camera database.

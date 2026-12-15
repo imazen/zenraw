@@ -19,6 +19,7 @@ concurrency:
 jobs:
   fuzz:
     name: Fuzz (${{ matrix.target }})
+    if: github.repository_owner == 'imazen'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -26,6 +27,19 @@ jobs:
         target:
           - fuzz_classify
           - fuzz_decode
+          - fuzz_tiff
+          - fuzz_ljpeg
+          - fuzz_dng
+          - fuzz_cr2
+          - fuzz_nef
+          - fuzz_arw
+          - fuzz_pef
+          - fuzz_raf
+          - fuzz_rw2
+          - fuzz_orf
+          - fuzz_tiff_ep
+          - fuzz_metadata
+          - inventory
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@nightly
@@ -53,12 +67,12 @@ jobs:
       - name: Seed corpus
         run: |
           mkdir -p fuzz/corpus/${{ matrix.target }}
-          cp fuzz/regression/* fuzz/corpus/${{ matrix.target }}/ 2>/dev/null || true
+          cp fuzz/regression/fuzz_decode/* fuzz/corpus/${{ matrix.target }}/ 2>/dev/null || true
           cp fuzz/seed_corpus/${{ matrix.target }}/* fuzz/corpus/${{ matrix.target }}/ 2>/dev/null || true
 
       - name: Fuzz ${{ matrix.target }}
         run: |
-          cargo +nightly fuzz run --target x86_64-unknown-linux-gnu ${{ matrix.target }} \
+          cargo +nightly fuzz run --fuzz-dir fuzz --target x86_64-unknown-linux-gnu ${{ matrix.target }} \
             -- -max_total_time=${{ steps.duration.outputs.seconds }} \
                -dict=fuzz/dict/raw.dict \
                -rss_limit_mb=2048
@@ -73,23 +87,11 @@ jobs:
 
   regression:
     name: Fuzz regression
+    if: github.repository_owner == 'imazen'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - name: Build
-        run: cargo build
-      # Hard gate. Until 2026-08-29 this step read:
-      #
-      #   if [ -d fuzz/regression ] && [ "$(ls fuzz/regression/ | wc -l)" -gt 0 ]; then
-      #     cargo test --test fuzz_regression 2>/dev/null || echo "No regression test found..."
-      #   fi
-      #
-      # which could not fail: `|| echo` swallowed the exit status of a genuinely
-      # failing suite, `2>/dev/null` hid the reason, and the `if` skipped the whole
-      # thing when the corpus went missing. tests/fuzz_regression.rs has existed
-      # the whole time, so the fallback was masking real failures, not a missing
-      # target. Do not reintroduce a fallback: if the suite cannot run, go red.
-      - name: Regression seeds
-        run: cargo test --test fuzz_regression
+      - name: Regression seeds (all features)
+        run: cargo test --test fuzz_regression --all-features

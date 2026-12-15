@@ -1,0 +1,144 @@
+# zenraw-cameras public API — supported surface (default features)
+# (regenerated on every `cargo test` by zenutils-apidoc; ZEN_API_DOC=check verifies, =off skips).
+# Encodings: crate-name prefix stripped; auto traits collapse to a
+# count + exceptions; trait impls collapse to one roster line per
+# type (method signatures live at the trait definition); blanket
+# impls omitted; re-export duplicates annotated `[also: path]`.
+# DO NOT EDIT BY HAND — commit regenerated changes with the code.
+#
+# files: zenraw-cameras.txt 110 lines (supported surface) | zenraw-cameras.features.txt 0 added (features: std) | zenraw-cameras.internal.txt 6 lines (6 hidden + 0 excluded-feature)
+
+## summary
+#
+#   pub modules                                 3
+#   pub types (struct/enum/trait/alias)        14
+#   free functions                              2
+#   inherent methods                            5
+#   struct fields                              67
+#   enum variants                              16
+#   trait roster entries (type × trait)        33
+#   auto-trait-complete types                   8
+#
+# per-module pub lines:
+#   (root)                           67
+#   dcp                               7
+#   lens                             33
+
+## items (101 lines)
+
+pub mod zenraw_cameras
+pub mod dcp
+pub dcp::DcpProfile::color_profile: zenraw_parse::dng::DngColorProfile
+pub dcp::DcpProfile::profile_name: alloc::string::String
+pub dcp::DcpProfile::unique_camera_model: alloc::string::String
+pub fn dcp::DcpProfile::apply_to(&self, &mut zenraw_parse::dng::DngColorProfile)
+pub mod lens
+pub lens::DistortionModel::BrownConrady
+pub lens::DistortionModel::BrownConrady::radial: [f64; 4]
+pub lens::DistortionModel::BrownConrady::tangential: [f64; 2]
+pub lens::DistortionModel::Poly3
+pub lens::DistortionModel::Poly3::k1: f64
+pub lens::DistortionModel::Poly5
+pub lens::DistortionModel::Poly5::k1: f64
+pub lens::DistortionModel::Poly5::k2: f64
+pub lens::DistortionModel::PtLens
+pub lens::DistortionModel::PtLens::a: f64
+pub lens::DistortionModel::PtLens::b: f64
+pub lens::DistortionModel::PtLens::c: f64
+pub lens::TcaModel::Linear
+pub lens::TcaModel::Linear::kb: f64
+pub lens::TcaModel::Linear::kr: f64
+pub lens::TcaModel::Poly3
+pub lens::TcaModel::Poly3::blue: [f64; 3]
+pub lens::TcaModel::Poly3::red: [f64; 3]
+pub lens::VignetteModel::DngRadial
+pub lens::VignetteModel::DngRadial::center_x: f64
+pub lens::VignetteModel::DngRadial::center_y: f64
+pub lens::VignetteModel::DngRadial::coeffs: [f64; 5]
+pub lens::VignetteModel::RadialPoly
+pub lens::VignetteModel::RadialPoly::k1: f64
+pub lens::VignetteModel::RadialPoly::k2: f64
+pub lens::VignetteModel::RadialPoly::k3: f64
+pub lens::LensCorrection::distortion: core::option::Option<lens::DistortionModel>
+pub lens::LensCorrection::tca: core::option::Option<lens::TcaModel>
+pub lens::LensCorrection::vignette: core::option::Option<lens::VignetteModel>
+#[non_exhaustive] pub enum DistortionModel [also: lens]
+pub DistortionModel::BrownConrady
+pub DistortionModel::BrownConrady::radial: [f64; 4]
+pub DistortionModel::BrownConrady::tangential: [f64; 2]
+pub DistortionModel::Poly3
+pub DistortionModel::Poly3::k1: f64
+pub DistortionModel::Poly5
+pub DistortionModel::Poly5::k1: f64
+pub DistortionModel::Poly5::k2: f64
+pub DistortionModel::PtLens
+pub DistortionModel::PtLens::a: f64
+pub DistortionModel::PtLens::b: f64
+pub DistortionModel::PtLens::c: f64
+#[non_exhaustive] pub enum TcaModel [also: lens]
+pub TcaModel::Linear
+pub TcaModel::Linear::kb: f64
+pub TcaModel::Linear::kr: f64
+pub TcaModel::Poly3
+pub TcaModel::Poly3::blue: [f64; 3]
+pub TcaModel::Poly3::red: [f64; 3]
+#[non_exhaustive] pub enum VignetteModel [also: lens]
+pub VignetteModel::DngRadial
+pub VignetteModel::DngRadial::center_x: f64
+pub VignetteModel::DngRadial::center_y: f64
+pub VignetteModel::DngRadial::coeffs: [f64; 5]
+pub VignetteModel::RadialPoly
+pub VignetteModel::RadialPoly::k1: f64
+pub VignetteModel::RadialPoly::k2: f64
+pub VignetteModel::RadialPoly::k3: f64
+pub struct BuiltinCameraDb
+pub struct CameraQuery<'a>
+pub CameraQuery::bit_depth: core::option::Option<u16>
+pub CameraQuery::iso: core::option::Option<u32>
+pub CameraQuery::make: &'a str
+pub CameraQuery::mode: core::option::Option<&'a str>
+pub CameraQuery::model: &'a str
+#[non_exhaustive] pub struct CameraSpec
+pub CameraSpec::active_area: core::option::Option<[u32; 4]>
+pub CameraSpec::black_level: core::option::Option<zenraw_parse::dng::BlackLevelSpec>
+pub CameraSpec::canonical_make: alloc::string::String
+pub CameraSpec::canonical_model: alloc::string::String
+pub CameraSpec::cfa: core::option::Option<zenraw_parse::dng::CfaPattern>
+pub CameraSpec::color_matrix_1: core::option::Option<zenraw_parse::dng::Mat3>
+pub CameraSpec::color_matrix_2: core::option::Option<zenraw_parse::dng::Mat3>
+pub CameraSpec::default_crop_origin: core::option::Option<[f64; 2]>
+pub CameraSpec::default_crop_size: core::option::Option<[f64; 2]>
+pub CameraSpec::forward_matrix_1: core::option::Option<zenraw_parse::dng::Mat3>
+pub CameraSpec::forward_matrix_2: core::option::Option<zenraw_parse::dng::Mat3>
+pub CameraSpec::illuminant_1: core::option::Option<u16>
+pub CameraSpec::illuminant_2: core::option::Option<u16>
+pub CameraSpec::white_level: core::option::Option<alloc::vec::Vec<f64>>
+pub fn CameraSpec::apply_missing_metadata(&self, &mut zenraw_parse::dng::RawMetadata)
+pub fn CameraSpec::fill_missing_profile(&self, &mut zenraw_parse::dng::DngColorProfile)
+pub struct DcpProfile [also: dcp]
+pub DcpProfile::color_profile: zenraw_parse::dng::DngColorProfile
+pub DcpProfile::profile_name: alloc::string::String
+pub DcpProfile::unique_camera_model: alloc::string::String
+pub fn dcp::DcpProfile::apply_to(&self, &mut zenraw_parse::dng::DngColorProfile)
+#[non_exhaustive] pub struct LensCorrection [also: lens]
+pub LensCorrection::distortion: core::option::Option<lens::DistortionModel>
+pub LensCorrection::tca: core::option::Option<lens::TcaModel>
+pub LensCorrection::vignette: core::option::Option<lens::VignetteModel>
+pub trait CameraDb: core::marker::Send + core::marker::Sync
+pub fn CameraDb::lookup(&self, &CameraQuery<'_>) -> core::option::Option<CameraSpec>
+pub fn parse_dcp(&[u8], &zenraw_parse::limits::DecodeLimits) -> zenraw_parse::error::Result<dcp::DcpProfile> [also: dcp]
+
+## trait impls (8 types)
+
+BuiltinCameraDb: CameraDb, Clone, Copy, Debug, Default
+CameraQuery<'a>: Clone, Debug, Eq, PartialEq
+CameraSpec: Clone, Debug, Default, PartialEq
+dcp::DcpProfile: Clone, Debug, PartialEq
+lens::DistortionModel: Clone, Copy, Debug, PartialEq
+lens::LensCorrection: Clone, Copy, Debug, Default, PartialEq
+lens::TcaModel: Clone, Copy, Debug, PartialEq
+lens::VignetteModel: Clone, Copy, Debug, PartialEq
+
+## auto traits
+
+8 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe

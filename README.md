@@ -15,392 +15,187 @@
   </picture>
 </a>
 
-Camera RAW and DNG image decoder in pure Rust with three swappable backends. Produces display-ready 16-bit sRGB images by default, with optional scene-referred linear floating-point and raw camera sensor output.
+Pure-Rust, `#![forbid(unsafe_code)]`, `#![no_std]` + `alloc` camera RAW and Adobe DNG decoder and photography development pipeline. Produces display-ready 16-bit sRGB by default, with optional 8-bit sRGB, scene-referred linear `f32`, and raw camera sensor output.
 
 ## Quick start
 
 ```toml
 [dependencies]
-zenraw = "0.3.0"
-# Helper crates the zenraw API hands you types from — add the ones you touch:
-how-far = "0.1.0"   # optional: progress and cancellation via `Pulse`
-zenpixels = "0.6"    # `PixelBuf` (what `output.pixels` is)
+zenraw = "0.4.0"
+# Optional helper crates exposed in the API:
+how-far = "0.1.0"   # progress and cooperative cancellation via `Pulse`
+zenpixels = "0.6"   # `PixelBuf` returned by `output.pixels()`
 ```
 
-```rust
+```rust,no_run
 use zenraw::{decode, RawDecodeConfig};
 
-let data: &[u8] = &[/* RAW file bytes */];
-let output = decode(data, &RawDecodeConfig::default(), None)?;
-println!("{}x{} {} {}", output.info.width, output.info.height,
-    output.info.make, output.info.model);
-// output.pixels is a `zenpixels::PixelBuf`. The default OutputMode::Develop
-// produces display-ready u16 sRGB (3×u16 per pixel) — NOT 8-bit and NOT linear.
-```
-
-Pick the output representation with `with_output` (`RawDecodeConfig` is
-`#[non_exhaustive]`, so configure it with the `with_*` builders, not a struct
-literal):
-
-```rust
-use zenraw::OutputMode;
-
-// Scene-referred linear f32 (white-balanced, color-matrixed):
-let config = RawDecodeConfig::default().with_output(OutputMode::LinearExtended);
-let output = decode(data, &config, None)?;
-// output.pixels is now f32 linear RGB. (OutputMode::Develop = u16 sRGB [default],
-//  OutputMode::CameraRaw = raw camera values as f32, no color processing.)
-```
-
-## Output modes
-
-| `OutputMode` | Sample layout and color | Bytes/channel | Values |
-|---|---|---|---|
-| `Develop` (default) | RGB U16, sRGB transfer | **2 (u16)** | `[0, 65535]`, gamma-encoded, in `with_target` primaries |
-| `Linear` | RGB F32, linear transfer | 4 (f32) | matrix output clamped to `[0, 1]` before exposure |
-| `LinearExtended` | RGB F32, linear transfer | 4 (f32) | matrix output retains negative values and highlights above `1.0` |
-| `CameraRaw` | RGB F32, linear transfer, unknown primaries | 4 (f32) | raw camera values, no WB / matrix, **not** clamped to `1.0` |
-
-There is **no 8-bit output mode**: `Develop` is `u16`, so a thumbnail/web
-pipeline that wants `u8` sRGB must narrow the u16 samples itself (`v >> 8`, or
-`(v as u32 * 255 + 32767) / 65535` for rounding). The
-`darktable` backend is the one exception — it returns whatever `darktable-cli`
-wrote (RGB U8 for its sRGB profile, linear RGB F32 otherwise).
-
-## Reading the pixels out
-
-[`PixelBuf`](https://docs.rs/zenpixels/0.6/zenpixels/struct.PixelBuf.html) owns
-the samples. Its `format()` returns the `PixelFormat` with the sample layout and
-color space. `as_view()` borrows the samples and supports direct typed access.
-Choose the Rust sample type that matches your requested output mode.
-
-```rust
-use zenraw::{decode, OutputMode, RawDecodeConfig};
-
-let data: &[u8] = &[/* RAW file bytes */];
-let config = RawDecodeConfig::default().with_output(OutputMode::LinearExtended);
-let output = decode(data, &config, None)?;
-
-let w = output.pixels.width() as usize;
-let h = output.pixels.height() as usize;
-
-// The native decode buffer is tightly packed and uses aligned f32 storage.
-let view = output.pixels.as_view();
-let rgb = view.as_contiguous_typed::<f32>()?; // interleaved R, G, B
-
-assert_eq!(rgb.len(), w * h * 3);
-
-// Pixel (x, y), channel order R, G, B:
-let pixel = |x: usize, y: usize| {
-    let i = (y * w + x) * 3;
-    (rgb[i], rgb[i + 1], rgb[i + 2])
-};
-let (r, g, b) = pixel(0, 0);
-```
-
-Key facts about the layout and value range (verified against the decode path):
-
-- **Channel order is interleaved `R, G, B`** — three samples per pixel, no
-  alpha, in `width * height * 3` order (row-major, top-to-bottom). The pixel
-  layout is RGB with `SampleType::F32` and `Transfer::Linear` in linear modes.
-- **`OutputMode::Linear`** clamps the white-balanced matrix result to
-  `[0, 1]` before any exposure adjustment.
-- **`OutputMode::LinearExtended`** keeps the full matrix result, including
-  negative out-of-gamut values and highlights above `1.0`. Exposure scales
-  that result directly. Sensor normalization in both modes still uses the
-  recorded black and white levels and clamps sensor values to `[0, 1]`.
-- **`OutputMode::CameraRaw`** keeps demosaic overshoot in camera coordinates.
-  It omits white balance, the color matrix, and exposure compensation.
-- **`OutputMode::Develop` (the default)** is display-ready **u16 sRGB**: read it
-  with `view.as_contiguous_typed::<u16>()?` for three samples per pixel in
-  `[0, 65535]`. `pixels.attached_claims().depth` describes the delivered integer grid,
-  and `info.bit_depth` describes the sensor.
-- **Don't re-apply gamma.** `Develop` output is already sRGB-encoded. The two
-  public helpers in `zenraw::color` split the job in two: `apply_srgb_gamma`
-  (linear f32 → sRGB-encoded f32, still `[0, 1]`) and `f32_to_u8_srgb` (a
-  plain clamp-and-scale of *already-encoded* `[0, 1]` f32 to `u8` — it applies
-  **no** transfer function). Run them in that order on `Linear` output; running
-  `apply_srgb_gamma` on `Develop` output double-encodes.
-
-Use `view.row_as::<f32>(y)?` or `view.row_as::<u16>(y)?` for typed access to
-one row. `view.to_contiguous_bytes()?` borrows packed bytes and copies active
-rows when there is stride padding. To consume the native output allocation, use
-`output.pixels.into_vec::<f32>()?` or `into_vec::<u16>()?` with the
-matching sample type.
-
-## Progress and cancellation
-
-`decode` and `probe` accept
-[`Option<&dyn how_far::Pulse>`](https://docs.rs/how-far/0.1.0/how_far/trait.Pulse.html).
-Pass `None` when you do not need observation. To keep an existing
-[`enough::Stop`](https://docs.rs/enough/latest/enough/trait.Stop.html), pass
-`Some(&how_far::StopOnly::borrowed(&token))` instead of `&token`.
-Cancellation and deadlines still return `RawError::Stopped`; inspect a
-`whereat::At<RawError>` with `.error()`.
-
-For progress, add `how-far = "0.1.0"` and `how-far-along = "0.1.0"`:
-
-```rust
-use how_far::{Complete, Total, Unstoppable};
-use how_far_along::{Phase, PulseTree};
-use zenraw::{decode, RawDecodeConfig, RawError};
-
-let pulse = PulseTree::new(Phase::new("RAW decode", Total::Unknown), Unstoppable);
-let observer = pulse.observer(); // Send this to your UI before decoding.
-let result = decode(data, &RawDecodeConfig::default(), Some(&pulse));
-let output = pulse.complete_classified(result, |e| {
-    matches!(e.error(), RawError::Stopped(_))
-})?;
-```
-
-Read `observer.summary()` while decoding, or use
-[`FnPulse`](https://docs.rs/how-far-along/0.1.0/how_far_along/struct.FnPulse.html)
-for checkpoint callbacks. Replace `Unstoppable` with your own stop token for
-cancellation. The caller owns the final result handoff: zenraw completes its
-child phases and leaves the borrowed input pulse open.
-
-Decode phases cover parsing, normalization, RGB reconstruction, color, crop,
-orientation and rendering. Completed batches are counted, including partial
-final batches; optional work is marked skipped. Equal phase weights give
-approximate work progress, not elapsed time or an ETA. Progress reporting does
-not change pixel values. The external `rawloader` and `rawler` parsers expose
-no interior hook: each parser call is indivisible for cancellation and progress.
-`probe` reports one completed operation after parsing and validation.
-
-The zencodec adapter forwards `DecodeJob::with_pulse` to native decode and
-its final output-orientation pass, including whole-file incremental decode.
-Repeated metadata probes check cancellation without consuming the decode's
-progress plan. Cached headers and incremental polls still check the retained
-job pulse before output effects. Owned job policies retain child sharing; cancellation-only callers can wrap any `Stop` token in `how_far::StopOnly` via `with_pulse`.
-
-See the [how-far integration guide](https://github.com/imazen/how-far/blob/main/docs/how-far-integration.md)
-for observers, callbacks and result ownership.
-
-## Resource limits & server error handling
-
-Two caps on `RawDecodeConfig` bound what a single decode may cost, and both are
-checked against the header *before* any sensor-sized allocation:
-
-| Builder | Default | Rejects with |
-|---|---|---|
-| `with_max_pixels(n)` | 200,000,000 (200 MP) | `RawError::LimitExceeded(RawLimitKind::Pixels, _)` |
-| `with_max_decode_bytes(n)` | 1 GiB | `RawError::LimitExceeded(RawLimitKind::Memory, _)` — the intermediate `RGB f32` working set is `width × height × 12` bytes |
-
-`probe` applies the default 200 MP cap too, so a hostile header can't make even
-a metadata-only call report absurd dimensions.
-
-Every fallible call returns `Result<_, whereat::At<RawError>>`: `At` wraps the
-error with the source location it was raised at. Call `.error()` to borrow the
-`RawError` and match on it (it is `#[non_exhaustive]`, so keep a `_` arm):
-
-```rust
-use zenraw::{decode, RawDecodeConfig, RawError, RawLimitKind};
-
-let config = RawDecodeConfig::default()
-    .with_max_pixels(50_000_000)
-    .with_max_decode_bytes(600 * 1024 * 1024);
-
-match decode(data, &config, None) {
-    Ok(output) => { /* … */ }
-    Err(e) => match e.error() {
-        // Too big for this server's per-request budget — a 413-style reply.
-        RawError::LimitExceeded(RawLimitKind::Pixels, msg)
-        | RawError::LimitExceeded(RawLimitKind::Memory, msg) => eprintln!("rejected: {msg}"),
-        // Bad / truncated / unknown-dialect upload — a 4xx, not a server bug.
-        RawError::Malformed(_) | RawError::UnexpectedEof(_)
-        | RawError::UnsupportedType(_) | RawError::UnsupportedFeature(_) => eprintln!("bad input: {e}"),
-        // Allocation actually failed (distinct from a configured cap).
-        RawError::OutOfMemory(_) => eprintln!("out of memory: {e}"),
-        // Cancelled via the pulse (see above).
-        RawError::Stopped(_) => eprintln!("cancelled"),
-        _ => eprintln!("decode failed: {e}"), // Io / Dependency / Buffer / …
-    },
+fn run(data: &[u8]) -> zenraw::Result<()> {
+    let output = decode(data, &RawDecodeConfig::new(), None)?;
+    let info = output.info();
+    println!("{}x{} {} {}", info.width(), info.height(), info.make(), info.model());
+    // Default OutputMode::Develop produces display-ready RGB16 sRGB (3×u16 per pixel).
+    let rgb16: &[u16] = output.pixels().as_contiguous_samples::<u16>().unwrap();
+    assert_eq!(rgb16.len(), info.width() as usize * info.height() as usize * 3);
+    Ok(())
 }
 ```
 
-`e.to_string()` includes the location; `e.decompose()` gives you the owned
-`RawError` back. With the `zencodec` feature every variant also maps onto
-zencodec's `ErrorCategory` (`Image` / `Request` / `Resource` / `Io` /
-`Internal` / `Stopped`) via `CategorizedError`, so a format-agnostic pipeline can
-classify without matching zenraw's variants.
+Select an alternative output representation or demosaic algorithm with builders on `RawDecodeConfig`:
 
-## Decoding untrusted input (panic safety)
+```rust,no_run
+use zenraw::{decode, DemosaicMethod, OutputMode, OutputPrimaries, RawDecodeConfig};
 
-`decode` returns `Result`, and **both backends are panic-isolated**: each wraps
-its underlying parser in `std::panic::catch_unwind` and converts a backend panic
-into `RawError::Malformed(...)` (and the decode path also rejects inputs shorter
-than 64 bytes up front, as `RawError::UnexpectedEof(...)`). So with either backend
-a malformed file is *expected* to come back as `Err`, not a host crash.
-
-That guard is not total, and you should not rely on it alone for hostile uploads:
-
-- `catch_unwind` cannot stop an *abort* (a `panic = "abort"` profile, a
-  double-panic, or an allocation failure under that profile), and the broader
-  decode path has not been exhaustively proven panic-free on adversarial input.
-
-The big sensor-sized allocations (the normalized sensor buffer, the demosaiced
-`RGB f32` buffer, and the crop copy) go through a **fallible** allocation path:
-an out-of-memory allocation returns `RawError::OutOfMemory` rather than
-aborting. Combined with the up-front `with_max_pixels` / `with_max_decode_bytes`
-caps (which reject with `RawError::LimitExceeded(RawLimitKind::Pixels | Memory, _)`),
-a crafted header that demands gigabytes is rejected before allocating, or fails
-gracefully if it slips past. (With the `zencodec` feature, the fallibility is
-driven by `ResourceLimits::prefer_fallible_allocations`.)
-
-For a server decoding untrusted RAW, wrap the call so a panic can't take down the
-worker — run it on an isolated thread (a panicking thread unwinds without killing
-the process) or in your own `std::panic::catch_unwind`, and keep the resource
-caps (`with_max_pixels` / `with_max_decode_bytes`) tight:
-
-```rust
-let result = std::thread::spawn(move || {
-    decode(&data, &config, None)
-})
-.join(); // `Err(_)` here means the decode thread panicked
+fn develop_linear(data: &[u8]) -> zenraw::Result<()> {
+    let config = RawDecodeConfig::new()
+        .with_demosaic(DemosaicMethod::Mlri)
+        .with_output(OutputMode::LinearExtended)
+        .with_target(OutputPrimaries::DisplayP3);
+    let output = decode(data, &config, None)?;
+    let rgb_f32: &[f32] = output.pixels().as_contiguous_samples::<f32>().unwrap();
+    let _ = rgb_f32;
+    Ok(())
+}
 ```
 
-## Decode pipeline
+## Development presets
 
-1. Parse camera RAW/DNG file (via rawloader or rawler)
-2. Normalize sensor values using per-channel black/white levels
-3. Demosaic Bayer CFA → RGB (Malvar-He-Cutler by default, bilinear available)
-4. Demosaic X-Trans 6×6 CFA → RGB (bilinear, rawler backend only)
-5. Apply white balance coefficients
-6. Apply camera → XYZ → sRGB color matrix
-7. Crop to active area (from camera metadata)
-8. Apply EXIF orientation (rotation/flip)
-9. `Develop` only: sRGB transfer function + quantise to u16
+`RawDecodeConfig::new()` uses opponent-color highlight reconstruction. For display output it applies the embedded DNG profile curve when one is present, and AgX otherwise.
 
-## Backends
+`RawDecodeConfig::fast()` clips highlights and uses a linear tone response before the output transfer. It skips reconstruction and tone mapping to give a look closer to 0.3.0. It keeps the same demosaic, color conversion, crop, and orientation as the default. Use `DevelopConfig::fast()` when calling `zenraw-develop` directly. Both presets accept the usual builders.
 
-| Backend | Feature | Cameras | Formats | Notes |
-|---------|---------|---------|---------|-------|
-| **rawloader** | `rawloader` (default) | ~200 | Bayer only | Lightweight, LGPL-2.1. No 10-bit lossless-JPEG DNGs (iPhone ProRAW) — see below |
-| **rawler** | `rawler` | ~300+ | Bayer + X-Trans, CR3, JXL DNG, 10-bit LJPEG DNG | Broader support, LGPL-2.1 |
-| **darktable** | `darktable` | 900+ | Everything darktable handles | Shells out to darktable-cli |
+```rust,no_run
+use zenraw::{decode, RawDecodeConfig};
 
-When both `rawloader` and `rawler` are enabled, `rawler` takes priority.
-The darktable backend is independent — it delegates the entire pipeline to
-darktable-cli and returns its processed output.
+fn quick_preview(data: &[u8]) -> zenraw::Result<zenraw::RawDecodeOutput> {
+    decode(data, &RawDecodeConfig::fast(), None)
+}
+```
 
-**iPhone ProRAW / 10-bit lossless-JPEG DNGs need `rawler`.** The default
-`rawloader` backend does not decode DNGs whose lossless-JPEG tiles use a
-10-bit sample precision (`sof.precision 10`) — the common iPhone 15/16 Pro
-ProRAW case. zenraw contains the resulting upstream panic and returns
-`RawError::Malformed`, so nothing crashes, but the file does not decode.
-Build with `--features rawler` for those files; rawler can also be used
-**without** rawloader (`--no-default-features --features "std,rawler"`) to
-drop the extra dependency.
+Zenbench measured full decode from in-memory RAW bytes to 16-bit sRGB on one
+idle AMD Ryzen 9 9950X3D, with default crate features and one pinned measuring
+thread. Each row is the mean from three fresh processes with clean resource
+observations.
+
+| Fixture | Default | Fast |
+| --- | ---: | ---: |
+| Nikon D70 NEF | 247.2 ms | 123.0 ms |
+| Leica M9 DNG | 654.0 ms | 450.2 ms |
+| Fujifilm X-E2 RAF | 649.8 ms | 504.0 ms |
+
+## Output modes
+
+| `OutputMode` | Pixel format | Channel type | Range & processing |
+|---|---|---|---|
+| `Develop` (default) | `RGB16_SRGB` (or P3 / BT.2020) | `u16` | `[0, 65535]`, DNG color transform, tone curve and transfer |
+| `DevelopU8` | `RGB8_SRGB` (or P3 / BT.2020) | `u8` | `[0, 255]`, DNG color transform, tone curve and transfer |
+| `Linear` | `RGBF32_LINEAR` | `f32` | Scene-referred linear RGB clamped to `[0.0, 1.0]` |
+| `LinearExtended` | `RGBF32_LINEAR` | `f32` | Unclamped scene-referred linear RGB (preserves HDR `>1.0` & wide-gamut negatives) |
+| `CameraRaw` | `RGBF32_LINEAR` (unknown primaries) | `f32` | Demosaiced camera-space linear values (no WB, matrix, or tone curve) |
+
+Access decoded samples via `output.pixels()` (`&zenpixels::PixelBuf`), `output.into_pixels()`, `as_view().row(y)`, or `as_contiguous_samples::<T>()`. `Develop` and `DevelopU8` output is already display transfer-encoded — do not apply sRGB gamma a second time.
 
 ## Supported formats
 
-| Format | Extensions | Backend |
-|--------|-----------|---------|
-| Adobe DNG | `.dng` | rawloader, rawler |
-| Canon | `.cr2`, `.cr3` | rawloader (CR2), rawler (CR2+CR3) |
-| Nikon | `.nef`, `.nrw` | rawloader, rawler |
-| Sony | `.arw`, `.srf`, `.sr2` | rawloader, rawler |
-| Fujifilm | `.raf` | rawler (X-Trans + Bayer) |
-| Panasonic/Leica | `.rw2` | rawloader, rawler |
-| Pentax | `.pef` | rawloader, rawler |
-| Olympus | `.orf` | rawloader, rawler |
-| Hasselblad | `.3fr` | rawloader, rawler |
-| Phase One | `.iiq` | rawloader, rawler |
-| Epson | `.erf` | rawloader, rawler |
+The pure-Rust parsers in [`zenraw-parse`](https://github.com/imazen/zenraw/tree/main/crates/zenraw-parse) detect formats from container bytes. The LibRaw 0.22.3 oracle checks raw sensor samples at 0 LSB on its supported fixtures and checks developed images for overall channel balance.
 
-Plus many more via rawler. Detection works on file content, not extension.
+| Format | Extensions | Decoded variants |
+|---|---|---|
+| **Adobe DNG** | `.dng` | Integer 8–16-bit uncompressed and lossless JPEG Bayer, monochrome and RGB LinearRaw. Apple ProRAW and Samsung Expert RAW with supported development operations |
+| **Canon** | `.cr2` | 12/14-bit LJPEG-92 sliced Bayer, optical black & MakerNote WB |
+| **Nikon** | `.nef` | 12/14-bit uncompressed, Lossy1/Lossy2, Lossless Huffman; opt-in Nikon High Efficiency HE (`nikon-he` feature, disabled by default) |
+| **Sony** | `.arw` | ARW 1.0 (DSLR-A100), ARW 2.x 12/14-bit lossy & uncompressed, ARW 4.0 lossless tiled Bayer & YCbCr, encrypted SR2SubIFD |
+| **Fujifilm** | `.raf` | 12/14-bit uncompressed Bayer & X-Trans I/II, lossless compressed IS X-Trans III/IV |
+| **Panasonic / Leica** | `.rw2`, `.rwl` | V4 block compression |
+| **Olympus / OM System** | `.orf` | 12-bit interlaced (`IIRS`) and 12-bit predictive compressed (`IIRO`) |
+| **Pentax** | `.pef` | 12/14-bit packed and lossless Huffman |
+| **Leaf Aptus MOS** | `.mos` | Lossless JPEG sensor data and PKTS metadata |
+
+## Workspace architecture
+
+- **`zenraw`** — High-level facade (`probe`, `parse_raw`, `decode`, `decode_with_db`), feature-gated `exif`/`xmp`/`apple` metadata helpers, optional `zencodec` 0.2 adapter & `inventory` walker.
+- **`zenraw-parse`** — `#![no_std]` + `alloc` container, TIFF/BigTIFF/RAF/MakerNote, LJPEG-92, DNG opcode, EXIF, XMP, Apple gain-map, and manufacturer bitstream decoders.
+- **`zenraw-cameras`** — `CameraDb` dependency-injection trait, built-in camera matrix/crop/black-level specs, parametric lens descriptors, and runtime Adobe `.dcp` profile reader.
+- **`zenraw-develop`** — `#![no_std]` + `alloc` photography pipeline: `OpcodeList1/2/3`, SIMD normalization, Bayer RCD (SIMD) & MLRI, X-Trans 4-axis directional & 2-pass homogeneity-guided demosaic, opponent-color highlight reconstruction, `NoiseProfile`-driven À-Trous wavelet denoise, DNG 1.7.1 dual-illuminant color solver (`ForwardMatrix`, `ColorMatrix`, `ProfileHueSatMap`, `ProfileLookTable`, `ProfileGainTableMap`), `zentone` tone mapping (`AgX`, `FilmicSpline`, `Hable`, `Narkowicz`, `ProfileToneCurve` PCHIP), crop, EXIF orientation, and `linear-srgb` SIMD transfer encoding.
 
 ## Features
 
 | Feature | Default | Description |
-|---------|---------|-------------|
-| `std` | yes | Enable std (required for darktable, rawler) |
-| `rawloader` | yes | rawloader decode backend |
-| `ultrahdr` | yes | Compatibility flag. Apple gain-map metadata parsing is under `apple`. |
-| `rawler` | no | rawler decode backend (broader camera support) |
-| `darktable` | no | darktable-cli backend (requires darktable installed) |
-| `exif` | no | EXIF metadata extraction via kamadak-exif |
-| `xmp` | no | XMP metadata extraction |
-| `apple` | no | Apple APPLEDNG/AMPF metadata (implies `exif` + `xmp`) |
-| `zencodec` | no | zencodec trait integration (DecoderConfig, ImageInfo) |
-| `inventory` | no | Structural byte inventory using zenmeta; includes `zencodec` |
+|---|---|---|
+| `std` | yes | Standard library integration (core crates work in `no_std + alloc` without it) |
+| `avx512` | no | Enable the x86 V4 tier for opponent-color highlight reconstruction on supported CPUs |
+| `nikon-he` | no | Opt-in Nikon Z8/Z9 High Efficiency (HE) decoding via `ticoraw` |
+| `exif` | no | Pure-Rust `no_std` EXIF/DNG metadata & embedded JPEG preview extraction (`zenraw::exif`) |
+| `xmp` | no | Pure-Rust `no_std` XMP packet locator and property extraction (`zenraw::xmp`) |
+| `apple` | no | Apple `APPLEDNG` / `AMPF` HDR gain-map extraction (`zenraw::apple`, implies `exif` + `xmp`) |
+| `zencodec` | no | `zencodec` 0.2 `DecoderConfig` / `DecodeJob` / `IncrementalDecode` (`DNG_FORMAT`, `RAW_FORMAT`, `RawDecoderConfig`) |
+| `inventory` | no | Structural byte inventory via `zenmeta` (`DecodeJob::inventory`, implies `zencodec`) |
 
-## Configuration
+## Progress, cancellation, errors & resource limits
 
-`RawDecodeConfig` is `#[non_exhaustive]`; build it with the `with_*` builders:
+- Native `probe`, `parse_raw` and `decode` accept `Option<&dyn how_far::Pulse>`. Pass `None` or adapt an `enough::Stop` with `how_far::StopOnly::borrowed(&stop)`. Codec jobs accept a shared pulse. The `how-far-really` test applies a 20 ms checkpoint budget to its 1 MP Bayer and X-Trans fixtures.
+- **Location-traced errors (`whereat`):** Fallible calls return `Result<T, whereat::At<RawError>>`. `RawError` is `#[non_exhaustive]`, implements `enough::AsStopReason`, and (with `zencodec`) maps to `zencodec::ErrorCategory` via `At<zencodec::CodecError>`.
+- `DecodeLimits` / `RawDecodeConfig` cap input bytes, image dimensions, pixels (default 200 MP) and IFD depth/count. The 1 GiB default budget covers live TIFF directories, copied metadata, codec scratch, sensor and development buffers, and output orientation. The zencodec adapter counts owned input and incremental input windows. Borrowed input, caller-owned buffers and process overhead are outside the budget. Large sensor and RGB buffers use fallible allocation by default.
 
-```rust
-use zenraw::{RawDecodeConfig, DemosaicMethod, OutputMode, OutputPrimaries};
+```rust,no_run
+use zenraw::{decode, RawDecodeConfig, RawError, RawLimitKind};
 
-let config = RawDecodeConfig::default()
-    .with_demosaic(DemosaicMethod::MalvarHeCutler) // or Bilinear
-    .with_output(OutputMode::LinearExtended)       // Preserve the extended linear matrix result
-    .with_target(OutputPrimaries::DisplayP3)       // Srgb (default) | DisplayP3 | Bt2020 (Develop/Linear only)
-    .with_exposure_ev(0.0)                          // exposure compensation in stops (2^ev); Develop/Linear only
-    .with_wb([1.0, 1.0, 1.0])                       // override the as-shot white balance (RGB multipliers)
-    .with_crop(true)                               // use the camera's crop / active area
-    .with_orientation(true)                        // apply the EXIF rotation/flip
-    .with_max_pixels(120_000_000)                  // reject images above this (width × height); default 200 MP
-    .with_max_decode_bytes(1024 * 1024 * 1024);    // cap the intermediate RGB-f32 working set; default 1 GiB
+fn decode_bounded(data: &[u8]) -> Result<(), String> {
+    let config = RawDecodeConfig::new()
+        .with_max_input_bytes(100 * 1024 * 1024)
+        .with_max_pixels(50_000_000)
+        .with_max_decode_bytes(600 * 1024 * 1024);
+    match decode(data, &config, None) {
+        Ok(_out) => Ok(()),
+        Err(e) => match e.error() {
+            RawError::LimitExceeded(RawLimitKind::Pixels | RawLimitKind::Memory, msg) => {
+                Err(format!("limit exceeded: {msg}"))
+            }
+            RawError::Stopped(_) => Err("cancelled".into()),
+            _ => Err(e.to_string()),
+        },
+    }
+}
 ```
 
-## zencodec integration
+## `zencodec` integration
 
-With the `zencodec` feature, zenraw implements `DecoderConfig` for use in
-format-agnostic decode pipelines. Two format definitions are exported:
-`DNG_FORMAT` and `RAW_FORMAT`.
-
-```rust
-use zenraw::RawDecoderConfig;
-use zencodec::decode::DecoderConfig;
-
-let config = RawDecoderConfig::new();
-let job = config.job();
-let info = job.probe(data)?;
-println!("{}x{}, orientation={}", info.width, info.height, info.orientation());
-```
-
-The zencodec integration populates `ImageInfo` with orientation, bit depth, and
-XMP metadata (when the `xmp` feature is enabled), honors `OrientationHint`
-(default `Preserve`), and routes allocations through
-`ResourceLimits::prefer_fallible_allocations`. The adapter also implements
-`estimate_decode_resources`, predicting peak memory (≈ 3× the `RGB f32` working
-set plus fixed overhead), serial threading, and wall-time for resource-aware
-schedulers.
-
-Incremental decode separates header availability from pixel availability:
-`HeaderReady` can arrive from a prefix, while all pixels wait for the complete
-compressed source. The driver retains that source; this is whole-file buffering,
-not bounded-memory row streaming. Known lengths are admitted before further
-requests. Unknown-length requests stop at the input cap plus one EOF lookahead
-byte, subject to the memory ceiling; driver read-ahead needs its own buffer
-policy. If EOF cannot be established within the memory budget, decoding refuses
-instead of asking for a larger buffer. Admission estimates the compressed input
-plus decoded output together; backend temporaries are not a tracked allocation
-total. `max_output_bytes` applies to encoded output and is not a decoded-pixel cap.
+With `--features zencodec`, `RawDecoderConfig` implements `zencodec::decode::DecoderConfig` for `DNG_FORMAT` and `RAW_FORMAT`, supporting:
+- Metadata-only `probe` and `output_info`, with `OrientationHint` (`Preserve` default, `Correct`, `ExactTransform`, `CorrectAndTransform`)
+- `push_decoder` and whole-file `dyn_incremental_decoder` with preflight admission and pixel-exact parity with one-shot decode
+- `estimate_decode_resources` for frame-buffer memory and serial decode time
+- Optional `DecodeJob::inventory` (`--features inventory`)
+- For camera EXIF fields, use the native `zenraw::exif::read_metadata` helper with `--features exif`.
 
 <!-- crates.io:skip-start -->
 ## Benchmarks
 
-zenraw ships two profiling harnesses rather than a cross-codec comparison:
-`benches/decode_bench.rs` (decode + probe throughput, via [zenbench]) and
-`examples/heaptrack_decode.rs` (heap-allocation profile). Both run against a
-local RAW corpus that isn't committed — RAW files are large and licensing-
-encumbered — so fetch one public sample per format with `just fetch-samples`
-(pulls from [raw.pixls.us](https://raw.pixls.us)), then `just bench` or
-`just heaptrack-decode`. Methodology and exact repro live in
-[benchmarks/README.md](https://github.com/imazen/zenraw/blob/main/benchmarks/README.md).
+Run the synthetic 1 MP kernel & end-to-end suite via [zenbench](https://github.com/imazen/zenbench):
 
-No throughput numbers are committed here — they are hardware-dependent; reproduce
-them locally with the commands above.
+```sh
+cargo bench --bench develop_pipeline
+```
+
+See [benchmarks/README.md](https://github.com/imazen/zenraw/blob/main/benchmarks/README.md) and [benchmarks/baseline.csv](https://github.com/imazen/zenraw/blob/main/benchmarks/baseline.csv).
 <!-- crates.io:skip-end -->
+
+### Production Supply Chain
+
+Non-dev (`[dependencies]`) graph for The production graph uses the `std` feature by default. The adapter, inventory and Nikon HE features add `zencodec`, `zenmeta` and `ticoraw`, respectively.
+
+- **Imazen-maintained:** `enough`, `how-far`, `whereat`, `zenpixels`, `zenraw-cameras`, `zenraw-develop`, `zenraw-parse`; transitive: `archmage`, `archmage-macros`, `garb`, `linear-srgb`, `magemath`, `magetypes`, `winarm-cpufeatures`, `zenhash`, `zenpixels-convert`, `zentone` — maintained under the same security, semver, and `#![forbid(unsafe_code)]` standards (only low-level SIMD/CPU-feature primitives use audited `unsafe`).
+- **Audited external (11):** `bytemuck` / `bytemuck_derive` (POD casting & fallible zeroed allocs), `libm` (Rust-lang `no_std` math), `num-traits` (numeric traits), `safe_unaligned_simd` (safe unaligned SIMD load/store wrappers), `thiserror` / `proc-macro2` / `quote` / `syn` / `rustversion` / `unicode-ident` (dtolnay compile-time proc-macro infrastructure; zero runtime code).
+- **Additional external transitive crates (3):**
+  - `memchr` 2.8.4 *(transitive, `Unlicense OR MIT`)* — widely audited BurntSushi byte-search crate used across Rust/std tooling.
+  - `thiserror-impl` 2.0.21 *(transitive, `MIT OR Apache-2.0`)* — dtolnay proc-macro companion to `thiserror` (compile-time only).
+  - `once_cell` 1.21.4 *(transitive via Imazen `zenpixels-convert` 0.6.1, `default-features = false, features = ["race", "alloc"]`)* — used strictly for `no_std + alloc` lock-free `OnceBox` where `std::sync::OnceLock` is unavailable; not a direct dependency of `zenraw`.
 
 ## AI-Generated Code Notice
 
-Developed with Claude (Anthropic). Not all code manually reviewed.
-Review critical paths before production use.
+Developed with AI assistance (Claude / Gemini). Not all code has been manually line-by-line reviewed; review critical paths before production use.
 
 ## License & Support
+
 Dual-licensed: [AGPL-3.0](https://github.com/imazen/zenraw/blob/main/LICENSE-AGPL3)
 or [commercial](https://github.com/imazen/zenraw/blob/main/LICENSE-COMMERCIAL).
 
@@ -430,7 +225,7 @@ for details.
 
 | | |
 |:--|:--|
-| **Codecs** ¹ | [zenjpeg] · [zenpng] · [zenwebp] · [zengif] · [zenavif] · [zenjxl] · [zenjxl-decoder] · [jxl-encoder] · [zenbitmaps] · [zentiff] · **zenraw** · [ultrahdr] |
+| **Codecs** ¹ | [zenjpeg] · [zenpng] · [zenwebp] · [zengif] · [zenavif] · [zenjxl] · [zenjxl-decoder] · [jxl-encoder] · [zenbitmaps] · [zentiff] · **zenraw** |
 | Internals & compression | [rav1d-safe] · [zenavif-parse] · [zenavif-serialize] · [zenav1-svt] · [zenflate] · [zenzstd] · [zenhash] |
 | Processing & color | [zenresize] · [zenquant] · [zenblend] · [zenfilters] · [zensally] · [zentone] · [zenpixels] · [zenpixels-convert] · [linear-srgb] · [garb] · [zenyuv] · [lcms] |
 | Pipeline, metrics & ML | [zenpipe] · [zencodec] · [zencodecs] · [zenlayout] · [zennode] · [zenwasm] · [zensim] · [zensim-regress] · [fast-ssim2] · [butteraugli] · [zenanalyze] · [zenpredict] · [zenpicker] · [zenanalyze-api] · [imazen-26] |
@@ -451,7 +246,6 @@ for details.
 [jxl-encoder]: https://github.com/imazen/jxl-encoder
 [zenbitmaps]: https://github.com/imazen/zenbitmaps
 [zentiff]: https://github.com/imazen/zenextras
-[ultrahdr]: https://github.com/imazen/ultrahdr
 [rav1d-safe]: https://github.com/imazen/rav1d-safe
 [zenavif-parse]: https://github.com/imazen/zenavif
 [zenavif-serialize]: https://github.com/imazen/zenavif

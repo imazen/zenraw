@@ -1,26 +1,15 @@
 #![no_main]
 use libfuzzer_sys::fuzz_target;
-use zenraw::{RawDecodeConfig, classify, FileFormat};
+use zenraw::{DecodeLimits, RawDecodeConfig};
 
 fuzz_target!(|data: &[u8]| {
-    // Note: rawloader has many internal panics on malformed inputs
-    // (slice index out of bounds in TIFF/RAF/X3F/etc parsers).
-    // These are upstream bugs in rawloader-0.37.1, not zenraw bugs.
-    // Under ASAN, catch_unwind doesn't work (panic=abort), so we
-    // filter inputs aggressively. In production, zenraw wraps
-    // rawloader calls with catch_unwind for non-ASAN builds.
-
-    // RAW files need substantial headers + sensor data
-    if data.len() < 4096 {
-        return;
-    }
-
-    // Only fuzz formats we can classify
-    let format = classify(data);
-    if format == FileFormat::Unknown || format == FileFormat::Jpeg {
-        return;
-    }
-
-    let config = RawDecodeConfig::default();
+    let limits = DecodeLimits::default()
+        .with_max_input_bytes(4 * 1024 * 1024)
+        .with_max_pixels(1_000_000)
+        .with_max_memory_bytes(16 * 1024 * 1024);
+    let _ = zenraw::classify(data);
+    let _ = zenraw::probe_with_limits(data, &limits, None);
+    let _ = zenraw::parse_raw(data, &limits, None);
+    let config = RawDecodeConfig::new().with_limits(limits);
     let _ = zenraw::decode(data, &config, None);
 });

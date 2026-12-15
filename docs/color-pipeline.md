@@ -2,19 +2,9 @@
 
 The complete pipeline from raw sensor ADU values to display-ready sRGB.
 
-> **Note:** This document predates the DngPipeline implementation (dng_render.rs). The current pipeline supports PGTM, WB-baked ColorMatrix, and Apple ToneCurve paths.
+> **Note:** `zenraw` v0.4 implements the full DNG 1.7.1 pipeline below in `crates/zenraw-develop/src/color.rs` (including pre-demosaic WB, dual-illuminant `ForwardMatrix` / `ColorMatrix` + Bradford adaptation, `ProfileGainTableMap`, `ProfileHueSatMap` / `ProfileLookTable`, `BaselineExposure`, `OutputPrimaries`, and `zentone` tone curves).
 
-## Current Implementation
-
-zenraw currently uses rawloader's color data and a simplified pipeline:
-
-```
-Raw ADU → black/white normalize → demosaic → WB × inv(xyz_to_cam) × xyz_to_srgb → clamp → gamma
-```
-
-This works but misses several DNG features that improve color accuracy.
-
-## Full DNG Pipeline
+## Pipeline Overview
 
 ```
 [1] Black level subtraction (per-CFA-position, with row/column deltas)
@@ -41,7 +31,7 @@ for each pixel (row, col):
     pixel = max(0, raw_pixel - bl)
 ```
 
-zenraw already does this via rawloader's black/white levels.
+`zenraw-develop` performs per-CFA black level subtraction with `BlackLevelDeltaH` / `BlackLevelDeltaV` in `normalize.rs`.
 
 ### Step 2: Normalize to [0, 1]
 
@@ -72,7 +62,7 @@ for each pixel (row, col):
     pixel *= wb[channel]
 ```
 
-**Current zenraw status:** WB is applied after demosaic in the combined matrix. Moving it pre-demosaic would improve edge color accuracy.
+`zenraw-develop` applies white balance pre-demosaic for CFA sensors in all modes other than `OutputMode::CameraRaw`, then factors it cleanly out of the color matrix so WB is applied strictly once.
 
 ### Step 4: Color Matrix
 
@@ -84,7 +74,7 @@ Two paths depending on whether ForwardMatrix exists in the DNG:
 let xyz_d50 = forward_matrix * wb_camera_rgb;
 ```
 
-**Path B — ColorMatrix (fallback, current zenraw path):**
+**Path B — ColorMatrix (fallback when ForwardMatrix is absent):**
 ```rust
 // ColorMatrix maps XYZ → camera RGB. Invert it.
 let cam_to_xyz = invert(color_matrix);
@@ -92,7 +82,7 @@ let cam_to_xyz = invert(color_matrix);
 let xyz_d50 = bradford_adapt(scene_xy, D50_xy) * cam_to_xyz * camera_rgb;
 ```
 
-rawloader provides `xyz_to_cam` (ColorMatrix). zenraw inverts it. This works but doesn't handle dual-illuminant interpolation.
+`zenraw-develop` interpolates dual-illuminant matrices in mired space and prefers `ForwardMatrix` whenever present.
 
 ### Step 5: XYZ → linear sRGB
 

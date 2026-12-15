@@ -1,0 +1,248 @@
+# zenraw-develop public API — supported surface (default features)
+# (regenerated on every `cargo test` by zenutils-apidoc; ZEN_API_DOC=check verifies, =off skips).
+# Encodings: crate-name prefix stripped; auto traits collapse to a
+# count + exceptions; trait impls collapse to one roster line per
+# type (method signatures live at the trait definition); blanket
+# impls omitted; re-export duplicates annotated `[also: path]`.
+# DO NOT EDIT BY HAND — commit regenerated changes with the code.
+#
+# files: zenraw-develop.txt 205 lines (supported surface) | zenraw-develop.features.txt 0 added (features: avx512,std) | zenraw-develop.internal.txt 13 lines (13 hidden + 0 excluded-feature)
+
+## summary
+#
+#   pub modules                                14
+#   pub types (struct/enum/trait/alias)        20
+#   pub consts/statics                         44
+#   free functions                             38
+#   inherent methods                           19
+#   struct fields                              21
+#   enum variants                              56
+#   trait roster entries (type × trait)        52
+#   auto-trait-complete types                  10
+#   auto-trait exceptions                       1
+#
+# per-module pub lines:
+#   (root)                          122
+#   color                            37
+#   demosaic                         16
+#   denoise                           2
+#   error                            11
+#   highlight                         5
+#   normalize                         2
+#   opcodes                           2
+#   orient                            3
+#   tone                             12
+
+## items (192 lines)
+
+pub mod zenraw_develop
+pub mod color
+pub enum color::MatrixClamp
+pub color::MatrixClamp::SoftGamutPreserveHdr
+pub color::MatrixClamp::Unclamped
+pub color::MatrixClamp::UnitClamp
+pub color::OutputPrimaries::Bt2020
+pub color::OutputPrimaries::DisplayP3
+pub color::OutputPrimaries::Srgb
+pub const fn color::OutputPrimaries::luma_weights(self) -> [f32; 3] [also: (root)]
+pub const fn color::OutputPrimaries::to_xyz_d50(self) -> &'static zenraw_parse::dng::Mat3 [also: (root)]
+pub const fn color::OutputPrimaries::to_zenpixels(self) -> zenpixels::color::Primaries [also: (root)]
+pub color::SolvedColorTransform::cam_to_output: zenraw_parse::dng::Mat3
+pub color::SolvedColorTransform::cam_to_prophoto: zenraw_parse::dng::Mat3
+pub color::SolvedColorTransform::illuminant_t: f64
+pub color::SolvedColorTransform::pre_demosaic_wb: [f32; 3]
+pub color::SolvedColorTransform::prophoto_to_output: zenraw_parse::dng::Mat3
+pub color::SolvedColorTransform::scene_cct: f64
+pub color::SolvedColorTransform::scene_xy: (f64, f64)
+pub color::SolvedColorTransform::wb_cam_to_output: zenraw_parse::dng::Mat3
+pub const color::BT2020_TO_XYZ_D50: zenraw_parse::dng::Mat3
+pub const color::D50_XY: (f64, f64)
+pub const color::D65_XY: (f64, f64)
+pub const color::DISPLAY_P3_TO_XYZ_D50: zenraw_parse::dng::Mat3
+pub const color::PROPHOTO_TO_XYZ_D50: zenraw_parse::dng::Mat3
+pub const color::SRGB_TO_XYZ_D50: zenraw_parse::dng::Mat3
+pub fn color::apply_gamut_soft_clip(&mut [f32], &dyn how_far::pulse::Pulse) -> error::Result<()>
+pub fn color::apply_hue_sat_map(&mut [f32], &zenraw_parse::dng::HueSatMap, &dyn how_far::pulse::Pulse) -> error::Result<()>
+pub fn color::apply_matrix_and_exposure(&mut [f32], &zenraw_parse::dng::Mat3, f32, color::MatrixClamp, &dyn how_far::pulse::Pulse) -> error::Result<()>
+pub fn color::apply_profile_gain_table_map(&mut [f32], usize, usize, &zenraw_parse::apple::ProfileGainTableMap, &dyn how_far::pulse::Pulse) -> error::Result<()>
+pub fn color::bradford_adapt((f64, f64), (f64, f64)) -> zenraw_parse::dng::Mat3
+pub const fn color::illuminant_to_cct(u16) -> f64
+pub const fn color::mat3_diag([f64; 3]) -> zenraw_parse::dng::Mat3
+pub const fn color::mat3_identity() -> zenraw_parse::dng::Mat3
+pub fn color::mat3_invert(&zenraw_parse::dng::Mat3) -> core::option::Option<zenraw_parse::dng::Mat3>
+pub fn color::mat3_lerp(&zenraw_parse::dng::Mat3, &zenraw_parse::dng::Mat3, f64) -> zenraw_parse::dng::Mat3
+pub fn color::mat3_mul(&zenraw_parse::dng::Mat3, &zenraw_parse::dng::Mat3) -> zenraw_parse::dng::Mat3
+pub fn color::mat3_scale(&zenraw_parse::dng::Mat3, f64) -> zenraw_parse::dng::Mat3
+pub fn color::mat3_vec(&zenraw_parse::dng::Mat3, &[f64; 3]) -> [f64; 3]
+pub fn color::mired_lerp_t(f64, f64, f64) -> f64
+pub fn color::xy_to_cct(f64, f64) -> f64
+pub fn color::xy_to_xyz(f64, f64) -> [f64; 3]
+pub mod demosaic
+pub mod demosaic::bilinear
+pub fn demosaic::bilinear::demosaic_bayer_bilinear(&[f32], usize, usize, &zenraw_parse::dng::CfaPattern, &mut [f32], &dyn how_far::pulse::Pulse) -> error::Result<()>
+pub fn demosaic::bilinear::demosaic_generic_cfa(&[f32], usize, usize, &zenraw_parse::dng::CfaPattern, &mut [f32], &dyn how_far::pulse::Pulse) -> error::Result<()>
+pub mod demosaic::mlri
+pub fn demosaic::mlri::demosaic_bayer_mlri(&[f32], usize, usize, &zenraw_parse::dng::CfaPattern, &mut [f32], zenraw_parse::error::AllocPref, &dyn how_far::pulse::Pulse) -> error::Result<()>
+pub mod demosaic::rcd
+pub fn demosaic::rcd::demosaic_bayer_rcd(&[f32], usize, usize, &zenraw_parse::dng::CfaPattern, &mut [f32], zenraw_parse::error::AllocPref, &dyn how_far::pulse::Pulse) -> error::Result<()>
+pub mod demosaic::xtrans
+pub fn demosaic::xtrans::demosaic_xtrans_directional(&[f32], usize, usize, &zenraw_parse::dng::CfaPattern, &mut [f32], zenraw_parse::error::AllocPref, &dyn how_far::pulse::Pulse) -> error::Result<()>
+pub fn demosaic::xtrans::demosaic_xtrans_multipass(&[f32], usize, usize, &zenraw_parse::dng::CfaPattern, &mut [f32], zenraw_parse::error::AllocPref, &dyn how_far::pulse::Pulse) -> error::Result<()>
+pub demosaic::DemosaicMethod::Bilinear
+pub demosaic::DemosaicMethod::Mlri
+pub demosaic::DemosaicMethod::Rcd
+pub fn demosaic::demosaic_cfa(&[f32], usize, usize, &zenraw_parse::dng::CfaPattern, demosaic::DemosaicMethod, zenraw_parse::error::AllocPref, &dyn how_far::pulse::Pulse) -> error::Result<alloc::vec::Vec<f32>>
+pub fn demosaic::extract_linear_rgb(&[f32], usize, usize, usize, zenraw_parse::error::AllocPref, &dyn how_far::pulse::Pulse) -> error::Result<alloc::vec::Vec<f32>>
+pub mod denoise
+pub const fn denoise::DenoiseConfig::auto() -> Self [also: (root)]
+pub const fn denoise::DenoiseConfig::chroma_strength(&self) -> f32 [also: (root)]
+pub const fn denoise::DenoiseConfig::is_enabled(&self) -> bool [also: (root)]
+pub const fn denoise::DenoiseConfig::luma_strength(&self) -> f32 [also: (root)]
+pub const fn denoise::DenoiseConfig::off() -> Self [also: (root)]
+pub const fn denoise::DenoiseConfig::with_chroma_strength(self, f32) -> Self [also: (root)]
+pub const fn denoise::DenoiseConfig::with_luma_strength(self, f32) -> Self [also: (root)]
+pub const fn denoise::DenoiseConfig::with_manual_sigma(f32) -> Self [also: (root)]
+pub fn denoise::apply_wavelet_denoise(&mut [f32], usize, usize, &[(f64, f64)], denoise::DenoiseConfig, zenraw_parse::error::AllocPref, &dyn how_far::pulse::Pulse) -> error::Result<()>
+pub mod error
+pub error::DevelopError::Buffer(zenpixels::pixel_ops::BufferError)
+pub error::DevelopError::InvalidBuffer(alloc::string::String)
+pub error::DevelopError::InvalidParameters(alloc::string::String)
+pub error::DevelopError::LimitExceeded(alloc::string::String)
+pub error::DevelopError::OutOfMemory(alloc::string::String)
+pub error::DevelopError::Stopped(enough::reason::StopReason)
+pub error::DevelopError::UnsupportedFeature(alloc::string::String)
+pub fn error::alloc_zeroed<T: bytemuck::zeroable::Zeroable>(zenraw_parse::error::AllocPref, bool, usize) -> error::Result<alloc::vec::Vec<T>>
+pub fn error::vec_with_capacity<T>(zenraw_parse::error::AllocPref, bool, usize) -> error::Result<alloc::vec::Vec<T>>
+pub mod highlight
+pub highlight::HighlightMode::Clip
+pub highlight::HighlightMode::Reconstruct
+pub highlight::HighlightMode::Unclip
+pub fn highlight::apply_highlights(&mut [f32], usize, usize, [f32; 3], highlight::HighlightMode, zenraw_parse::error::AllocPref, &dyn how_far::pulse::Pulse) -> error::Result<()>
+pub mod normalize
+pub fn normalize::normalize_sensor(&zenraw_parse::dng::RawImage, bool, zenraw_parse::error::AllocPref, &dyn how_far::pulse::Pulse) -> error::Result<alloc::vec::Vec<f32>>
+pub fn normalize::normalize_uniform_f32_into(&[f32], f32, f32, &mut [f32], &dyn how_far::pulse::Pulse) -> error::Result<()>
+pub mod opcodes
+pub fn opcodes::apply_opcode_list(&mut [f32], usize, usize, usize, &[zenraw_parse::opcodes::OpcodeEntry], zenraw_parse::error::AllocPref, &dyn how_far::pulse::Pulse) -> error::Result<()>
+pub fn opcodes::apply_opcode_list_1(&zenraw_parse::dng::RawImage, &[zenraw_parse::opcodes::OpcodeEntry], zenraw_parse::error::AllocPref, &dyn how_far::pulse::Pulse) -> error::Result<zenraw_parse::dng::RawData>
+pub mod orient
+pub fn orient::apply_orientation_pixelbuf(zenpixels::pixel::buf::PixelBuf, u16, zenraw_parse::error::AllocPref, &dyn how_far::pulse::Pulse) -> error::Result<zenpixels::pixel::buf::PixelBuf>
+pub fn orient::apply_orientation_rgb_f32(alloc::vec::Vec<f32>, usize, usize, u16, zenraw_parse::error::AllocPref, &dyn how_far::pulse::Pulse) -> error::Result<(alloc::vec::Vec<f32>, usize, usize)>
+pub fn orient::crop_rgb_f32(alloc::vec::Vec<f32>, usize, usize, usize, usize, usize, usize, zenraw_parse::error::AllocPref, &dyn how_far::pulse::Pulse) -> error::Result<(alloc::vec::Vec<f32>, usize, usize)>
+pub mod tone
+pub tone::ToneCurveMode::Aces
+pub tone::ToneCurveMode::Agx
+pub tone::ToneCurveMode::AgxPunchy
+pub tone::ToneCurveMode::Auto
+pub tone::ToneCurveMode::FilmicSpline
+pub tone::ToneCurveMode::Hable
+pub tone::ToneCurveMode::None
+pub tone::ToneCurveMode::ProfileOrLinear
+pub fn tone::apply_tone_curve(&mut [f32], tone::ToneCurveMode, core::option::Option<&[f32]>, [f32; 3], &dyn how_far::pulse::Pulse) -> error::Result<()>
+pub fn tone::encode_linear_to_srgb_u16(&[f32], zenraw_parse::error::AllocPref, &dyn how_far::pulse::Pulse) -> error::Result<alloc::vec::Vec<u16>>
+pub fn tone::encode_linear_to_srgb_u8(&[f32], zenraw_parse::error::AllocPref, &dyn how_far::pulse::Pulse) -> error::Result<alloc::vec::Vec<u8>>
+#[non_exhaustive] pub enum DemosaicMethod [also: demosaic]
+pub DemosaicMethod::Bilinear
+pub DemosaicMethod::Mlri
+pub DemosaicMethod::Rcd
+#[non_exhaustive] pub enum DevelopError [also: error]
+pub DevelopError::Buffer(zenpixels::pixel_ops::BufferError)
+pub DevelopError::InvalidBuffer(alloc::string::String)
+pub DevelopError::InvalidParameters(alloc::string::String)
+pub DevelopError::LimitExceeded(alloc::string::String)
+pub DevelopError::OutOfMemory(alloc::string::String)
+pub DevelopError::Stopped(enough::reason::StopReason)
+pub DevelopError::UnsupportedFeature(alloc::string::String)
+#[non_exhaustive] pub enum HighlightMode [also: highlight]
+pub HighlightMode::Clip
+pub HighlightMode::Reconstruct
+pub HighlightMode::Unclip
+#[non_exhaustive] pub enum OutputMode
+pub OutputMode::CameraRaw
+pub OutputMode::Develop
+pub OutputMode::DevelopU8
+pub OutputMode::Linear
+pub OutputMode::LinearExtended
+pub fn OutputMode::pixel_format(self, color::OutputPrimaries) -> zenpixels::color::PixelFormat
+#[non_exhaustive] pub enum OutputPrimaries [also: color]
+pub OutputPrimaries::Bt2020
+pub OutputPrimaries::DisplayP3
+pub OutputPrimaries::Srgb
+#[non_exhaustive] pub enum ToneCurveMode [also: tone]
+pub ToneCurveMode::Aces
+pub ToneCurveMode::Agx
+pub ToneCurveMode::AgxPunchy
+pub ToneCurveMode::Auto
+pub ToneCurveMode::FilmicSpline
+pub ToneCurveMode::Hable
+pub ToneCurveMode::None
+pub ToneCurveMode::ProfileOrLinear
+#[non_exhaustive] pub struct DenoiseConfig [also: denoise]
+#[non_exhaustive] pub struct DevelopConfig
+pub const fn DevelopConfig::alloc_pref(&self) -> zenraw_parse::error::AllocPref
+pub const fn DevelopConfig::apply_crop(&self) -> bool
+pub const fn DevelopConfig::apply_orientation(&self) -> bool
+pub const fn DevelopConfig::demosaic(&self) -> demosaic::DemosaicMethod
+pub const fn DevelopConfig::denoise(&self) -> denoise::DenoiseConfig
+pub const fn DevelopConfig::exposure_ev(&self) -> f32
+pub fn DevelopConfig::fast() -> Self
+pub const fn DevelopConfig::highlight_mode(&self) -> highlight::HighlightMode
+pub const fn DevelopConfig::max_decode_bytes(&self) -> u64
+pub const fn DevelopConfig::max_pixels(&self) -> u64
+pub fn DevelopConfig::new() -> Self
+pub const fn DevelopConfig::output(&self) -> OutputMode
+pub const fn DevelopConfig::target(&self) -> color::OutputPrimaries
+pub const fn DevelopConfig::tone_curve(&self) -> tone::ToneCurveMode
+pub const fn DevelopConfig::wb_override(&self) -> core::option::Option<[f32; 3]>
+pub fn DevelopConfig::with_alloc_pref(self, zenraw_parse::error::AllocPref) -> Self
+pub fn DevelopConfig::with_baseline_exposure(self, bool) -> Self
+pub fn DevelopConfig::with_crop(self, bool) -> Self
+pub fn DevelopConfig::with_demosaic(self, demosaic::DemosaicMethod) -> Self
+pub fn DevelopConfig::with_denoise(self, denoise::DenoiseConfig) -> Self
+pub fn DevelopConfig::with_exposure_ev(self, f32) -> Self
+pub fn DevelopConfig::with_gain_table_map(self, bool) -> Self
+pub fn DevelopConfig::with_highlight_mode(self, highlight::HighlightMode) -> Self
+pub fn DevelopConfig::with_max_decode_bytes(self, u64) -> Self
+pub fn DevelopConfig::with_max_pixels(self, u64) -> Self
+pub fn DevelopConfig::with_opcodes(self, bool) -> Self
+pub fn DevelopConfig::with_orientation(self, bool) -> Self
+pub fn DevelopConfig::with_output(self, OutputMode) -> Self
+pub fn DevelopConfig::with_target(self, color::OutputPrimaries) -> Self
+pub fn DevelopConfig::with_tone_curve(self, tone::ToneCurveMode) -> Self
+pub fn DevelopConfig::with_wb_override(self, [f32; 3]) -> Self
+pub struct DevelopOutput
+pub DevelopOutput::height: u32
+pub DevelopOutput::orientation_applied: bool
+pub DevelopOutput::pixels: zenpixels::pixel::buf::PixelBuf
+pub DevelopOutput::solved_color: color::SolvedColorTransform
+pub DevelopOutput::width: u32
+pub struct SolvedColorTransform [also: color]
+pub SolvedColorTransform::cam_to_output: zenraw_parse::dng::Mat3
+pub SolvedColorTransform::cam_to_prophoto: zenraw_parse::dng::Mat3
+pub SolvedColorTransform::illuminant_t: f64
+pub SolvedColorTransform::pre_demosaic_wb: [f32; 3]
+pub SolvedColorTransform::prophoto_to_output: zenraw_parse::dng::Mat3
+pub SolvedColorTransform::scene_cct: f64
+pub SolvedColorTransform::scene_xy: (f64, f64)
+pub SolvedColorTransform::wb_cam_to_output: zenraw_parse::dng::Mat3
+pub fn develop(&zenraw_parse::dng::RawImage, &DevelopConfig, core::option::Option<&dyn how_far::pulse::Pulse>) -> error::Result<DevelopOutput>
+pub fn solve_dng_color(&zenraw_parse::dng::DngColorProfile, core::option::Option<[f32; 3]>, color::OutputPrimaries) -> color::SolvedColorTransform [also: color]
+pub type Result<T> = core::result::Result<T, whereat::at::At<error::DevelopError>> [also: error]
+
+## trait impls (11 types)
+
+DevelopConfig: Clone, Debug, Default
+DevelopOutput: Debug
+OutputMode: Clone, Copy, Debug, Default, Eq, PartialEq
+color::MatrixClamp: Clone, Copy, Debug, Eq, PartialEq
+color::OutputPrimaries: Clone, Copy, Debug, Default, Eq, PartialEq
+color::SolvedColorTransform: Clone, Debug
+demosaic::DemosaicMethod: Clone, Copy, Debug, Default, Eq, PartialEq
+denoise::DenoiseConfig: Clone, Copy, Debug, Default, PartialEq
+error::DevelopError: Debug, Display, Error, From<enough::reason::StopReason>, From<zenpixels::pixel_ops::BufferError>, enough::reason::AsStopReason
+highlight::HighlightMode: Clone, Copy, Debug, Default, Eq, PartialEq
+tone::ToneCurveMode: Clone, Copy, Debug, Default, Eq, PartialEq
+
+## auto traits
+
+10 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
+DevelopOutput: !RefUnwindSafe !UnwindSafe

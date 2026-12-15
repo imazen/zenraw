@@ -1,8 +1,10 @@
 //! Private progress planning. All weights are equal, approximate work shares,
-//! not predictions of elapsed time. Only child phases are completed here.
+//! Not predictions of elapsed time. Only child phases are completed here.
+
+use alloc::vec::Vec;
+use how_far::{Complete, PhaseSpec, Pulse, Stages, Total};
 
 use crate::{RawError, Result};
-use how_far::{Complete, PhaseSpec, Pulse, Stages, Total};
 
 pub(crate) struct Sequence<'a> {
     pulse: &'a dyn Pulse,
@@ -11,7 +13,6 @@ pub(crate) struct Sequence<'a> {
 
 impl<'a> Sequence<'a> {
     pub(crate) fn new(pulse: &'a dyn Pulse, names: &[&str]) -> Self {
-        // Avoid planning allocations for None/NoPulse and StopOnly callers.
         let stages = pulse.may_report().then(|| {
             let specs: Vec<_> = names
                 .iter()
@@ -26,8 +27,6 @@ impl<'a> Sequence<'a> {
         let checked = |pulse: &dyn Pulse| {
             pulse.check().map_err(|e| whereat::at!(RawError::from(e)))?;
             let value = work(pulse)?;
-            // Include requests raised by the final report or an indivisible
-            // backend call, even when no subsequent phase is needed.
             pulse.check().map_err(|e| whereat::at!(RawError::from(e)))?;
             Ok(value)
         };
@@ -37,6 +36,7 @@ impl<'a> Sequence<'a> {
         }
     }
 
+    #[cfg(feature = "zencodec")]
     pub(crate) fn skip(&mut self) {
         if let Some(stages) = &mut self.stages {
             stages.skip();

@@ -1,108 +1,45 @@
 # Demosaicing Algorithms
 
-Bayer CFA patterns (RGGB, BGGR, GRBG, GBRG) sample one color per pixel. Demosaicing reconstructs the missing two channels at each site.
+Bayer CFA patterns (`RGGB`, `BGGR`, `GRBG`, `GBRG`) and Fujifilm 6×6 X-Trans patterns sample one color channel per sensor site. Demosaicing reconstructs the missing two channels at each pixel.
 
-## Algorithm Comparison
+## Implemented Algorithms in `zenraw`
 
-| Algorithm | Quality | Speed | Memory | Best For |
-|-----------|---------|-------|--------|----------|
-| Bilinear | Poor | Fastest | Minimal | Thumbnails |
-| Malvar-He-Cutler | Good | Very fast | Minimal | Fast preview |
-| VNG4 | Good | Moderate | Low | Smooth areas |
-| AHD | Good | Moderate | Moderate | General purpose |
-| DCB | Good+ | Moderate | Moderate | No-AA-filter cameras |
-| **RCD** | **Very good** | **Fast** | Moderate | **Default/general** |
-| AMaZE | Excellent | Slow | High | Low-ISO max quality |
-| LMMSE | Very good | Slow | High | High-ISO noise |
+`zenraw-develop` provides three `DemosaicMethod` choices, all implemented in pure `#![forbid(unsafe_code)]`, `#![no_std]` + `alloc` Rust with cooperative `how_far::Pulse` cancellation:
 
-### Defaults in Major Software
-- **darktable**: RCD (since 3.6)
-- **RawTherapee**: AMaZE
-- **LibRaw/dcraw**: AHD
+| Method | Bayer Implementation | X-Trans (6×6) Implementation | Speed (1 MP, x86-64) | Best For |
+|---|---|---|---|---|
+| `DemosaicMethod::Bilinear` | 3×3 same-color neighbor average | 5×5 inverse-distance weighted average | ~500 Mpix/s | Fast thumbnails & previews |
+| `DemosaicMethod::Rcd` *(default)* | Ratio Corrected Demosaicing (3-row/5-row rolling buffers + `#[attune]` `f32x8` SIMD) | 4-axis directional Green + green-edge-guided `(R-G, B-G)` interpolation | ~165 Mpix/s (Bayer), ~65 Mpix/s (X-Trans) | Default general photography |
+| `DemosaicMethod::Mlri` | Directional LMMSE Green + Guided Residual Interpolation R/B + edge-gated 3×3 chroma median | 2-pass homogeneity-guided directional X-Trans + color-difference Green refinement + chroma median | ~14 Mpix/s (Bayer), ~25 Mpix/s (X-Trans) | Fine texture, aliasing/moiré resistance, high-ISO |
 
-## Current zenraw Status
+Non-CFA layouts (`SensorLayout::LinearRaw`, `SensorLayout::Monochrome`) bypass CFA demosaicing and extract linear RGB directly.
 
-zenraw implements:
-- **Bilinear** — fast, severe zipper artifacts at edges
-- **Malvar-He-Cutler** — default, good quality, 5x5 gradient-corrected kernels
+## Pre-Demosaic White Balance
 
-## RCD — Recommended Next Algorithm
+For CFA sensors in all modes other than `OutputMode::CameraRaw`, `zenraw-develop` applies white balance multipliers **before** demosaicing (`sensor[y, x] *= wb[cfa_color]`, normalized so `min(wb) == 1.0`). Operating on white-balanced channels keeps cross-channel gradients consistent across neutral edges and reduces chromatic zipper and fringe artifacts.
 
-RCD (Ratio Corrected Demosaicing) is MIT-licensed, fast, high quality, and darktable's default. It should replace MHC as zenraw's default.
+## Algorithm Overview
 
-### Algorithm Overview
+### 1. Bayer RCD (`DemosaicMethod::Rcd`)
+Ratio Corrected Demosaicing computes horizontal, vertical, and diagonal (`P`, `Q`) directional strengths from the raw Bayer plane:
+1. Compute low-pass filtered local intensity (`LPF`) and directional horizontal/vertical raw differences (`VH_dir`) using a 5-row rolling ring buffer and `#[attune(_*_t, define(f32x8))]` SIMD horizontal passes.
+2. Reconstruct missing Green values at R/B sites using ratio-corrected directional blending weighted by `VH_dir`.
+3. Reconstruct R at B (and B at R) along diagonal `P`/`Q` directions using `(R - G)` and `(B - G)` color differences.
+4. Reconstruct R and B at G sites using horizontal/vertical color differences guided by `VH_dir`.
 
-1. Compute directional gradients on raw Bayer data (H, V, diagonal P, Q)
-2. Estimate green using ratio-corrected low-pass filter:
-   ```
-   G_est = G_neighbor × (1 + (LPF_center - LPF_neighbor) / (LPF_center + LPF_neighbor))
-   ```
-3. Adaptively select interpolation direction based on gradient strength
-4. Reconstruct R and B from local color differences using the complete green channel
+Rolling 3-row/5-row buffers cut intermediate scratch allocations roughly in half compared to full-frame intermediate planes while keeping L1/L2 cache locality high.
 
-### Key Properties
-- Ratio-based correction avoids division-by-zero artifacts in dark regions
-- Adaptive directional selection preserves edges better than MHC's fixed kernels
-- MIT license — safe for commercial use immediately
-- Performance comparable to MHC (same O(n) complexity, slightly larger stencil)
+### 2. Bayer MLRI (`DemosaicMethod::Mlri`)
+Minimized-Laplacian Residual Interpolation targets maximum detail fidelity and moiré suppression:
+1. **Directional LMMSE Green**: Estimates horizontal and vertical green candidates via second-order color-difference predictors, then blends them by local minimum-mean-square-error directional variance weights.
+2. **Guided Residual Interpolation (R/B)**: Fits local linear guided-filter coefficients `(a, b)` relating each known chroma plane to the reconstructed green plane (`C ≈ a·G + b`) and interpolates the smooth residual `C - (a·G + b)`, eliminating false color along sharp chromatic transitions.
+3. **Edge-Gated 3×3 Chroma Median**: Suppresses isolated single-pixel color moiré while preserving true chromatic edges.
 
-### Reference Implementation
-https://github.com/LuisSR/RCD-Demosaicing (MIT license)
-Also in darktable source: `src/iop/demosaic/rcd.c`
+### 3. Fujifilm 6×6 X-Trans (`Rcd` & `Mlri`)
+Fujifilm's 6×6 X-Trans CFA repeats an irregular 36-site pattern with 20 Green, 8 Red, and 8 Blue pixels (and rotated phase offsets on models such as X-E2):
+- **1-Pass Directional (`DemosaicMethod::Rcd`)**: Phase-invariant 4-axis (`H`, `V`, `D1`, `D2`) directional Green reconstruction over the 6×6 neighborhood followed by green-edge-guided `(R-G, B-G)` color-difference interpolation.
+- **2-Pass Homogeneity-Guided (`DemosaicMethod::Mlri`)**: Evaluates directional hypotheses across all 4 axes, selects locally homogeneous directions, refines Green via color differences, and applies edge-gated chroma median filtering.
 
-## Dual Demosaic Strategy
+## SIMD Tier Parity
 
-Both darktable and RawTherapee support hybrid approaches (e.g., "RCD+VNG4"):
-- Use RCD for high-contrast regions (better edge detail)
-- Use VNG4 for flat/smooth regions (fewer moire artifacts)
-- Blend based on local contrast metric
-
-This is worth implementing as a quality option after RCD is working.
-
-## MHC Kernel Reference
-
-For reference, the Malvar-He-Cutler kernels used in zenraw's current implementation:
-
-**Green at R/B site** (÷8):
-```
- 0  0 -1  0  0
- 0  0  2  0  0
--1  2  4  2 -1
- 0  0  2  0  0
- 0  0 -1  0  0
-```
-
-**R at B / B at R** (÷8):
-```
- 0    0  -1.5  0    0
- 0    2   0    2    0
--1.5  0   6    0  -1.5
- 0    2   0    2    0
- 0    0  -1.5  0    0
-```
-
-**R at G in R-row / B at G in B-row** (÷8):
-```
- 0    0  0.5  0    0
- 0   -1   0  -1    0
--1    4   5   4   -1
- 0   -1   0  -1    0
- 0    0  0.5  0    0
-```
-
-## SIMD Opportunities
-
-Demosaicing is embarrassingly parallel per-row. Key optimization targets:
-
-1. **Row-parallel processing**: Each output row depends only on ±2 input rows
-2. **SIMD green interpolation**: The 5×5 kernel is a weighted sum — 8 pixels at once with f32x8
-3. **Pre-compute CFA color map**: Avoid per-pixel CFA lookups by pre-computing a row-phase indicator
-4. **Tile-based processing**: Process in cache-friendly tiles (e.g., 64×64) to avoid L2 misses on large images
-
-The current scalar implementation processes ~20 MP/s. SIMD should reach ~100+ MP/s.
-
-## X-Trans Support
-
-Fujifilm X-Trans sensors use a 6×6 CFA pattern instead of 2×2 Bayer. rawloader supports X-Trans CFA descriptions. Standard Bayer demosaicing algorithms don't apply — X-Trans needs dedicated algorithms (Markesteijn, Frank Markesteijn's 3-pass or 1-pass).
-
-X-Trans is lower priority since it's Fuji-only, but the architecture should not hard-code 2×2 CFA assumptions.
+The SIMD passes in `crates/zenraw-develop/src/demosaic/rcd.rs` use `archmage` `#[attune(_*_t, define(f32x8))]` and `attuned!` across x86-64-v3, NEON, WASM128, and scalar backends. Under `--features _dev`, `for_each_token_permutation` verifies consistent output across every runtime SIMD tier permutation.
