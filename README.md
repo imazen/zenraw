@@ -72,6 +72,17 @@ fn quick_preview(data: &[u8]) -> zenraw::Result<zenraw::RawDecodeOutput> {
 }
 ```
 
+Zenbench measured full decode from in-memory RAW bytes to 16-bit sRGB on one
+idle AMD Ryzen 9 9950X3D, with default crate features and one pinned measuring
+thread. Each row is the mean from three fresh processes with clean resource
+observations.
+
+| Fixture | Default | Fast |
+| --- | ---: | ---: |
+| Nikon D70 NEF | 247.2 ms | 123.0 ms |
+| Leica M9 DNG | 654.0 ms | 450.2 ms |
+| Fujifilm X-E2 RAF | 649.8 ms | 504.0 ms |
+
 ## Output modes
 
 | `OutputMode` | Pixel format | Channel type | Range & processing |

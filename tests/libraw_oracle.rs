@@ -1024,6 +1024,7 @@ fn real_extended_corpora_oracle_vs_libraw_0_22_3() {
     }
 
     // 5. Apple AMPF & ProRAW metadata/gain-map checks when ZENRAW_APPLE_CORPUS_DIR is set
+    #[cfg(all(feature = "exif", any(feature = "apple", feature = "xmp")))]
     if let Some(ref adir) = apple_dir {
         #[cfg(all(feature = "exif", feature = "apple"))]
         for name in ["IMG_3269.DNG", "IMG_3270.DNG"] {
