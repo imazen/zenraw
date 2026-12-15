@@ -579,13 +579,28 @@ fn decode_nef_uncompressed(
 
 /// Fast 10-bit prefix lookup table for Nikon NEF canonical Huffman trees (all codes <= 10 bits).
 struct NikonHuffLut {
-    /// `(bit_len, symbol)` indexed by next 10 MSB bits.
-    lut: [(u8, u8); 1024],
+    lut: [NikonHuffEntry; 1024],
+}
+
+#[derive(Clone, Copy, Default)]
+struct NikonHuffEntry {
+    bits: u8,
+    extra: u8,
+    diff: i16,
+}
+
+#[inline(always)]
+fn extend_nef_diff(raw: u32, bits: u32) -> i32 {
+    if raw < (1 << (bits - 1)) {
+        raw as i32 - ((1 << bits) - 1)
+    } else {
+        raw as i32
+    }
 }
 
 impl NikonHuffLut {
     fn from_canonical(counts: &[u8; 10], syms: &[u8]) -> Result<Self> {
-        let mut lut = [(0u8, 0u8); 1024];
+        let mut lut = [NikonHuffEntry::default(); 1024];
         let mut code = 0usize;
         let mut si = 0usize;
         for (idx, &cnt) in counts.iter().enumerate() {
@@ -605,8 +620,34 @@ impl NikonHuffLut {
                         "Nikon Huffman Kraft sum overflow".into()
                     )));
                 }
-                for slot in &mut lut[base..base + fill] {
-                    *slot = (bits, sym);
+                for (suffix, slot) in lut[base..base + fill].iter_mut().enumerate() {
+                    // The 10-bit prefix often includes the entire residual. Decode
+                    // it once here, leaving long residuals for the bitstream reader.
+                    *slot = match sym {
+                        0 => NikonHuffEntry {
+                            bits,
+                            extra: 0,
+                            diff: 0,
+                        },
+                        16 => NikonHuffEntry {
+                            bits,
+                            extra: 0,
+                            diff: i16::MIN,
+                        },
+                        n if usize::from(n) <= shift => NikonHuffEntry {
+                            bits: bits + n,
+                            extra: 0,
+                            diff: extend_nef_diff(
+                                (suffix >> (shift - usize::from(n))) as u32,
+                                u32::from(n),
+                            ) as i16,
+                        },
+                        extra => NikonHuffEntry {
+                            bits,
+                            extra,
+                            diff: 0,
+                        },
+                    };
                 }
                 code += 1;
             }
@@ -763,8 +804,7 @@ fn parse_nikon_0096(
 
 /// MSB-first bitreader for Nikon NEF compressed bitstreams (no JPEG 0xFF00 byte stuffing).
 struct NefBitReader<'a> {
-    data: &'a [u8],
-    pos: usize,
+    remaining: &'a [u8],
     buf: u64,
     bits: u32,
 }
@@ -773,8 +813,7 @@ impl<'a> NefBitReader<'a> {
     #[inline]
     fn new(data: &'a [u8]) -> Self {
         Self {
-            data,
-            pos: 0,
+            remaining: data,
             buf: 0,
             bits: 0,
         }
@@ -782,17 +821,21 @@ impl<'a> NefBitReader<'a> {
 
     #[inline(always)]
     fn fill(&mut self) {
-        while self.bits <= 56 {
-            let b = if self.pos < self.data.len() {
-                let v = self.data[self.pos];
-                self.pos += 1;
-                v
-            } else {
-                0
-            };
-            self.buf = (self.buf << 8) | u64::from(b);
-            self.bits += 8;
-        }
+        let word = match self.remaining.split_first_chunk::<4>() {
+            Some((word, rest)) => {
+                self.remaining = rest;
+                *word
+            }
+            None => {
+                // Preserve zero padding past the end of the Nikon strip.
+                let mut word = [0; 4];
+                word[..self.remaining.len()].copy_from_slice(self.remaining);
+                self.remaining = &[];
+                word
+            }
+        };
+        self.buf = (self.buf << 32) | u64::from(u32::from_be_bytes(word));
+        self.bits += 32;
     }
 
     #[inline(always)]
@@ -801,28 +844,20 @@ impl<'a> NefBitReader<'a> {
             self.fill();
         }
         let idx = ((self.buf >> (self.bits - 10)) & 0x3FF) as usize;
-        let (clen, nbits) = huff.lut[idx];
-        if clen == 0 {
+        let entry = huff.lut[idx];
+        if entry.bits == 0 {
             return Err(at!(ParseError::Malformed(
                 "invalid Nikon NEF Huffman code in bitstream".into()
             )));
         }
-        self.bits -= u32::from(clen);
-        if nbits == 0 {
-            return Ok(0);
+        self.bits -= u32::from(entry.bits);
+        if entry.extra == 0 {
+            return Ok(i32::from(entry.diff));
         }
-        let n = u32::from(nbits);
-        if n == 16 {
-            return Ok(-32768);
-        }
+        let n = u32::from(entry.extra);
         self.bits -= n;
-        let raw = ((self.buf >> self.bits) & ((1u64 << n) - 1)) as u32;
-        let half = 1u32 << (n - 1);
-        if raw < half {
-            Ok((raw as i32) - ((1i32 << n) - 1))
-        } else {
-            Ok(raw as i32)
-        }
+        let raw = ((self.buf >> self.bits) as u32) & ((1 << n) - 1);
+        Ok(extend_nef_diff(raw, n))
     }
 }
 
@@ -847,9 +882,12 @@ fn decode_nef_compressed(
     let mut br = NefBitReader::new(stream);
 
     let mut vpred = params.vpred;
-    let curve = params.curve.as_deref();
+    let map = |val: i32| match params.curve.as_deref() {
+        Some(lut) if !lut.is_empty() => lut[val.clamp(0, (lut.len() - 1) as i32) as usize],
+        _ => val as u16,
+    };
 
-    for row in 0..height {
+    for (row, dst) in out.chunks_exact_mut(width).enumerate() {
         if (row & 63) == 0 {
             pulse.check().map_err(|r| at!(ParseError::from(r)))?;
         }
@@ -858,25 +896,21 @@ fn decode_nef_compressed(
         } else {
             &params.tree_main
         };
-        let parity = row & 1;
-        let mut hpred = vpred[parity];
-        let row_dst = &mut out[row * width..(row + 1) * width];
+        let vertical = &mut vpred[row & 1];
+        let mut left = vertical[0].wrapping_add(br.decode_diff(huff)?);
+        let mut right = vertical[1].wrapping_add(br.decode_diff(huff)?);
+        *vertical = [left, right];
+        dst[0] = map(left);
+        dst[1] = map(right);
 
-        for (col, dst) in row_dst.iter_mut().enumerate().take(width) {
-            let diff = br.decode_diff(huff)?;
-            let ci = col & 1;
-            let val = hpred[ci].wrapping_add(diff);
-            hpred[ci] = val;
-            if col < 2 {
-                vpred[parity][ci] = val;
-            }
-            *dst = match curve {
-                Some(lut) if !lut.is_empty() => {
-                    let clamped = val.clamp(0, (lut.len() - 1) as i32) as usize;
-                    lut[clamped]
-                }
-                _ => val as u16,
-            };
+        let (pairs, tail) = dst[2..].as_chunks_mut::<2>();
+        for pair in pairs {
+            left = left.wrapping_add(br.decode_diff(huff)?);
+            right = right.wrapping_add(br.decode_diff(huff)?);
+            *pair = [map(left), map(right)];
+        }
+        if let [last] = tail {
+            *last = map(left.wrapping_add(br.decode_diff(huff)?));
         }
     }
 
@@ -957,6 +991,43 @@ mod tests {
             stream.push(((bbuf << (8 - bcnt)) & 0xFF) as u8);
         }
         stream
+    }
+
+    #[test]
+    fn nef_odd_rows_cross_word_refills_with_short_and_long_differences() {
+        let expected = [
+            512, 513, 512, 510, 542, 514, 512, 513, 801, 499, 523, 505, 521, 508, 767,
+        ];
+        let vpred = [[512, 512]; 2];
+        let stream = encode_nef_stream(
+            &expected,
+            5,
+            3,
+            vpred,
+            &NIKON_12_LOSSLESS_COUNTS,
+            &NIKON_12_LOSSLESS_SYMS,
+        );
+        let params = Nikon0096Params {
+            vpred,
+            tree_main: NikonHuffLut::from_canonical(
+                &NIKON_12_LOSSLESS_COUNTS,
+                &NIKON_12_LOSSLESS_SYMS,
+            )
+            .unwrap(),
+            tree_split: None,
+            split_row: usize::MAX,
+            curve: None,
+        };
+        let decoded = decode_nef_compressed(
+            &stream,
+            5,
+            3,
+            &params,
+            AllocPref::Fallible,
+            &how_far::NoPulse,
+        )
+        .unwrap();
+        assert_eq!(decoded, expected);
     }
 
     #[test]
