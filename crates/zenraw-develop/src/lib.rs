@@ -343,6 +343,11 @@ pub fn develop(
     }
 
     let meta = &raw.metadata;
+    if config.output != OutputMode::CameraRaw && meta.color_profile.hue_sat_map_2.is_some() {
+        return Err(at!(DevelopError::UnsupportedFeature(
+            "DNG second hue/saturation map".into()
+        )));
+    }
     let w = meta.width as usize;
     let h = meta.height as usize;
     let spp = usize::from(meta.samples_per_pixel);

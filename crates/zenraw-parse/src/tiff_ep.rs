@@ -38,6 +38,11 @@ pub fn decode_tiff_ep(
     pulse.check().map_err(|r| at!(ParseError::from(r)))?;
     let tiff = TiffFile::parse(data, limits)?;
     let (meta, raw_idx) = build_tiff_ep_metadata(data, &tiff, limits)?;
+    if meta.compression == tags::COMPRESSION_PACKBITS {
+        return Err(at!(ParseError::UnsupportedFeature(
+            "TIFF-EP PackBits".into()
+        )));
+    }
 
     let bo = tiff.byte_order();
     let raw = &tiff.ifds()[raw_idx];
@@ -137,7 +142,7 @@ pub fn decode_tiff_ep(
                         .copy_from_slice(&lj.samples[src_start..src_end]);
                 }
             }
-            tags::COMPRESSION_UNCOMPRESSED | tags::COMPRESSION_PACKBITS => {
+            tags::COMPRESSION_UNCOMPRESSED => {
                 let row_samples = if meta.is_tiled { tw } else { copy_w } * spp;
                 let row_bytes = (row_samples * usize::from(meta.bits_per_sample)).div_ceil(8);
                 let mut row_buf: Vec<u16> = alloc_zeroed(limits.alloc_pref(), true, row_samples)?;

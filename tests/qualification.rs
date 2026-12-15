@@ -1021,3 +1021,78 @@ fn synthetic_multi_format_containers_and_error_taxonomy() {
         }
     }
 }
+
+#[test]
+fn unfinished_panasonic_and_packbits_paths_return_unsupported() {
+    use zenraw::RawError;
+
+    let dimensions = || {
+        vec![
+            dng_builder::long(0x0100, 16),
+            dng_builder::long(0x0101, 16),
+            dng_builder::short(0x0102, 12),
+            dng_builder::short(0x0106, 32803),
+            dng_builder::long(0x0111, 0),
+            dng_builder::long(0x0116, 16),
+            dng_builder::long(0x0117, 384),
+        ]
+    };
+    let pixels = [0; 384];
+
+    let mut rw2 = dimensions();
+    rw2.push(dng_builder::short(0x002D, 5));
+    let mut rw2 = build_tiff(rw2, &pixels, 0x0111);
+    rw2[2..4].copy_from_slice(&[0x55, 0x00]);
+    let limits = zenraw::DecodeLimits::default();
+    let error = zenraw::parse_raw(&rw2, &limits, None).expect_err("RW2 V5");
+    assert!(
+        matches!(error.error(), RawError::UnsupportedFeature(msg) if msg.contains("RawFormat 5"))
+    );
+
+    for (make, model, expected) in [
+        ("PENTAX", "PackBits fixture", "Pentax PEF PackBits"),
+        ("Leaf", "PackBits fixture", "TIFF-EP PackBits"),
+    ] {
+        let mut entries = dimensions();
+        entries.extend([
+            dng_builder::ascii(0x010F, make),
+            dng_builder::ascii(0x0110, model),
+            dng_builder::short(0x0103, 32773),
+        ]);
+        let image = build_tiff(entries, &pixels, 0x0111);
+        let error = zenraw::parse_raw(&image, &limits, None).expect_err(expected);
+        assert!(matches!(error.error(), RawError::UnsupportedFeature(msg) if msg == expected));
+    }
+}
+
+#[test]
+fn unfinished_dng_development_paths_return_unsupported() {
+    use zenraw::RawError;
+
+    let (w, h) = (16, 16);
+    let strip = make_gradient_bayer_strip(w, h);
+    let mut opcode = Vec::new();
+    for word in [1u32, 6, 0x0103_0000, 0, 16, 1, 1, h - 1, w - 1] {
+        opcode.extend_from_slice(&word.to_be_bytes());
+    }
+    let trim_bounds = build_calibrated_dng(w, h, &strip, vec![undef_bytes(0xC741, &opcode)]);
+    let error = decode(&trim_bounds, &RawDecodeConfig::new(), None).expect_err("TrimBounds");
+    assert!(
+        matches!(error.error(), RawError::UnsupportedFeature(msg) if msg.contains("TrimBounds"))
+    );
+
+    let map = Entry {
+        tag: 0xC6FB,
+        kind: 11,
+        count: 6,
+        value: [0.0f32, 1.0, 1.0, 0.0, 1.0, 1.0]
+            .into_iter()
+            .flat_map(f32::to_le_bytes)
+            .collect(),
+    };
+    let second_map = build_calibrated_dng(w, h, &strip, vec![longs(0xC6F9, &[1, 2, 1]), map]);
+    let error = decode(&second_map, &RawDecodeConfig::new(), None).expect_err("second HueSat map");
+    assert!(
+        matches!(error.error(), RawError::UnsupportedFeature(msg) if msg.contains("hue/saturation map"))
+    );
+}

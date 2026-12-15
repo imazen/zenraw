@@ -68,7 +68,26 @@ pub fn decode_pef(
         .ok_or_else(|| at!(ParseError::Malformed("PEF dimension overflow".into())))?;
     limits.check_image_allocation(meta.width, meta.height, 1, 2)?;
 
-    let samples = match meta.compression {
+    // The verified Pentax *ist DL fixture uses tag 32773 for a single packed
+    // 12-bit strip. All other PackBits streams need a PackBits decoder.
+    let compression = if meta.compression == tags::COMPRESSION_PACKBITS {
+        let row_bytes = (u64::from(meta.width) * 12).div_ceil(8);
+        if meta.model != "PENTAX *ist DL"
+            || meta.bits_per_sample != 12
+            || strip_offsets.len() != 1
+            || strip_counts.as_slice() != [row_bytes * u64::from(meta.height)]
+            || ifd0.u32_val(data, bo, tags::ROWS_PER_STRIP) != Some(meta.height)
+        {
+            return Err(at!(ParseError::UnsupportedFeature(
+                "Pentax PEF PackBits".into()
+            )));
+        }
+        tags::COMPRESSION_UNCOMPRESSED
+    } else {
+        meta.compression
+    };
+
+    let samples = match compression {
         tags::COMPRESSION_PENTAX_HUFFMAN => {
             let off = usize::try_from(strip_offsets[0])
                 .map_err(|_| at!(ParseError::Malformed("PEF strip offset overflow".into())))?;
@@ -88,7 +107,7 @@ pub fn decode_pef(
             let huff = parse_pentax_huffman(mk.as_ref().and_then(|m| m.huffman_table.as_deref()))?;
             decode_pentax_huffman(&data[off..end], w, h, &huff, limits.alloc_pref(), pulse)?
         }
-        tags::COMPRESSION_UNCOMPRESSED | tags::COMPRESSION_PACKBITS => {
+        tags::COMPRESSION_UNCOMPRESSED => {
             let mut out: Vec<u16> = alloc_zeroed(limits.alloc_pref(), true, total_samples)?;
             let rps = ifd0
                 .u32_val(data, bo, tags::ROWS_PER_STRIP)

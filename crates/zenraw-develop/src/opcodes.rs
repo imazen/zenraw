@@ -208,7 +208,12 @@ pub fn apply_opcode_list(
                     "required DNG opcode {id}"
                 ))));
             }
-            DngOpcode::TrimBounds { .. } | DngOpcode::Unknown { .. } => {}
+            DngOpcode::TrimBounds { .. } => {
+                return Err(at!(DevelopError::UnsupportedFeature(
+                    "DNG TrimBounds opcode".into()
+                )));
+            }
+            DngOpcode::Unknown { .. } => {}
             _ => {}
         }
     }
