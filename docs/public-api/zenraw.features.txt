@@ -1,5 +1,5 @@
 # zenraw public API — additions from non-default features
-# features: apple,deflate,exif,inventory,nikon-he,std,xmp,zencodec
+# features: apple,avx512,deflate,exif,inventory,nikon-he,std,xmp,zencodec
 # (regenerated on every `cargo test` by zenutils-apidoc; ZEN_API_DOC=check verifies, =off skips).
 # Encodings: crate-name prefix stripped; auto traits collapse to a
 # count + exceptions; trait impls collapse to one roster line per

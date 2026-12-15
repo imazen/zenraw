@@ -6,7 +6,7 @@
 # impls omitted; re-export duplicates annotated `[also: path]`.
 # DO NOT EDIT BY HAND — commit regenerated changes with the code.
 #
-# files: zenraw-develop.txt 204 lines (supported surface) | zenraw-develop.features.txt 0 added (features: std) | zenraw-develop.internal.txt 13 lines (13 hidden + 0 excluded-feature)
+# files: zenraw-develop.txt 205 lines (supported surface) | zenraw-develop.features.txt 0 added (features: avx512,std) | zenraw-develop.internal.txt 13 lines (13 hidden + 0 excluded-feature)
 
 ## summary
 #
@@ -14,7 +14,7 @@
 #   pub types (struct/enum/trait/alias)        20
 #   pub consts/statics                         44
 #   free functions                             38
-#   inherent methods                           18
+#   inherent methods                           19
 #   struct fields                              21
 #   enum variants                              56
 #   trait roster entries (type × trait)        52
@@ -22,7 +22,7 @@
 #   auto-trait exceptions                       1
 #
 # per-module pub lines:
-#   (root)                          121
+#   (root)                          122
 #   color                            37
 #   demosaic                         16
 #   denoise                           2
@@ -33,7 +33,7 @@
 #   orient                            3
 #   tone                             12
 
-## items (191 lines)
+## items (192 lines)
 
 pub mod zenraw_develop
 pub mod color
@@ -184,6 +184,7 @@ pub const fn DevelopConfig::apply_orientation(&self) -> bool
 pub const fn DevelopConfig::demosaic(&self) -> demosaic::DemosaicMethod
 pub const fn DevelopConfig::denoise(&self) -> denoise::DenoiseConfig
 pub const fn DevelopConfig::exposure_ev(&self) -> f32
+pub fn DevelopConfig::fast() -> Self
 pub const fn DevelopConfig::highlight_mode(&self) -> highlight::HighlightMode
 pub const fn DevelopConfig::max_decode_bytes(&self) -> u64
 pub const fn DevelopConfig::max_pixels(&self) -> u64

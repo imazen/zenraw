@@ -1,6 +1,6 @@
 //! Pure-Rust camera RAW/DNG decoder and photography development pipeline.
 //!
-//! - `#![no_std]` + `alloc` core (`std` and `deflate` enabled by default; `jpeg`, `jxl`, `nikon-he`, `zencodec`, `inventory` opt-in)
+//! - `#![no_std]` + `alloc` core with `std` enabled by default and opt-in features for Nikon HE and `zencodec`
 //! - `#![forbid(unsafe_code)]` across the entire workspace
 //! - Pure in-process Rust with zero external C libraries or subprocess shelling out
 //! - Cooperative cancellation & progress via [`how_far::Pulse`] / [`enough::Stop`]

@@ -6,7 +6,7 @@
 # impls omitted; re-export duplicates annotated `[also: path]`.
 # DO NOT EDIT BY HAND — commit regenerated changes with the code.
 #
-# files: zenraw.txt 98 lines (supported surface) | zenraw.features.txt 23 added (features: apple,deflate,exif,inventory,nikon-he,std,xmp,zencodec) | zenraw.internal.txt 1 lines (2 hidden + 0 excluded-feature)
+# files: zenraw.txt 99 lines (supported surface) | zenraw.features.txt 23 added (features: apple,avx512,deflate,exif,inventory,nikon-he,std,xmp,zencodec) | zenraw.internal.txt 1 lines (2 hidden + 0 excluded-feature)
 
 ## summary
 #
@@ -14,7 +14,7 @@
 #   pub types (struct/enum/trait/alias)         6
 #   pub consts/statics                          9
 #   free functions                              6
-#   inherent methods                           30
+#   inherent methods                           31
 #   enum variants                              16
 #   re-exports                                 23
 #   trait roster entries (type × trait)        21
@@ -22,9 +22,9 @@
 #   auto-trait exceptions                       1
 #
 # per-module pub lines:
-#   (root)                           91
+#   (root)                           92
 
-## items (91 lines)
+## items (92 lines)
 
 pub mod zenraw
 pub use AllocPref
@@ -70,6 +70,7 @@ pub RawLimitKind::Pixels
 pub RawLimitKind::Width
 #[non_exhaustive] pub struct RawDecodeConfig
 pub fn RawDecodeConfig::develop_config(&self) -> &zenraw_develop::DevelopConfig
+pub fn RawDecodeConfig::fast() -> Self
 pub fn RawDecodeConfig::limits(&self) -> &zenraw_parse::limits::DecodeLimits
 pub fn RawDecodeConfig::new() -> Self
 pub fn RawDecodeConfig::with_alloc_pref(self, zenraw_parse::error::AllocPref) -> Self
