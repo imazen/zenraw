@@ -58,6 +58,20 @@ fn develop_linear(data: &[u8]) -> zenraw::Result<()> {
 }
 ```
 
+## Development presets
+
+`RawDecodeConfig::new()` uses opponent-color highlight reconstruction. For display output it applies the embedded DNG profile curve when one is present, and AgX otherwise.
+
+`RawDecodeConfig::fast()` clips highlights and uses a linear tone response before the output transfer. It skips reconstruction and tone mapping to give a look closer to 0.3.0. It keeps the same demosaic, color conversion, crop, and orientation as the default. Use `DevelopConfig::fast()` when calling `zenraw-develop` directly. Both presets accept the usual builders.
+
+```rust,no_run
+use zenraw::{decode, RawDecodeConfig};
+
+fn quick_preview(data: &[u8]) -> zenraw::Result<zenraw::RawDecodeOutput> {
+    decode(data, &RawDecodeConfig::fast(), None)
+}
+```
+
 ## Output modes
 
 | `OutputMode` | Pixel format | Channel type | Range & processing |

@@ -54,6 +54,20 @@ fn develop_linear(data: &[u8]) -> zenraw::Result<()> {
 }
 ```
 
+## Development presets
+
+`RawDecodeConfig::new()` uses opponent-color highlight reconstruction. For display output it applies the embedded DNG profile curve when one is present, and AgX otherwise.
+
+`RawDecodeConfig::fast()` clips highlights and uses a linear tone response before the output transfer. It skips reconstruction and tone mapping to give a look closer to 0.3.0. It keeps the same demosaic, color conversion, crop, and orientation as the default. Use `DevelopConfig::fast()` when calling `zenraw-develop` directly. Both presets accept the usual builders.
+
+```rust,no_run
+use zenraw::{decode, RawDecodeConfig};
+
+fn quick_preview(data: &[u8]) -> zenraw::Result<zenraw::RawDecodeOutput> {
+    decode(data, &RawDecodeConfig::fast(), None)
+}
+```
+
 ## Output modes
 
 | `OutputMode` | Pixel format | Channel type | Range & processing |
@@ -94,6 +108,7 @@ The pure-Rust parsers in [`zenraw-parse`](https://github.com/imazen/zenraw/tree/
 | Feature | Default | Description |
 |---|---|---|
 | `std` | yes | Standard library integration (core crates work in `no_std + alloc` without it) |
+| `avx512` | no | Enable the x86 V4 tier for opponent-color highlight reconstruction on supported CPUs |
 | `nikon-he` | no | Opt-in Nikon Z8/Z9 High Efficiency (HE) decoding via `ticoraw` |
 | `exif` | no | Pure-Rust `no_std` EXIF/DNG metadata & embedded JPEG preview extraction (`zenraw::exif`) |
 | `xmp` | no | Pure-Rust `no_std` XMP packet locator and property extraction (`zenraw::xmp`) |
@@ -105,7 +120,7 @@ The pure-Rust parsers in [`zenraw-parse`](https://github.com/imazen/zenraw/tree/
 
 - Native `probe`, `parse_raw` and `decode` accept `Option<&dyn how_far::Pulse>`. Pass `None` or adapt an `enough::Stop` with `how_far::StopOnly::borrowed(&stop)`. Codec jobs accept a shared pulse. The `how-far-really` test applies a 20 ms checkpoint budget to its 1 MP Bayer and X-Trans fixtures.
 - **Location-traced errors (`whereat`):** Fallible calls return `Result<T, whereat::At<RawError>>`. `RawError` is `#[non_exhaustive]`, implements `enough::AsStopReason`, and (with `zencodec`) maps to `zencodec::ErrorCategory` via `At<zencodec::CodecError>`.
-- `DecodeLimits` / `RawDecodeConfig` cap input bytes, image dimensions, pixels (default 200 MP) and IFD depth/count. The 1 GiB default budget checks the combined live image buffers during parsing, development and output orientation. Incremental decoding also reserves memory for the retained input. Metadata and dependency allocations can contribute additional process memory. Large sensor and RGB buffers use fallible allocation by default.
+- `DecodeLimits` / `RawDecodeConfig` cap input bytes, image dimensions, pixels (default 200 MP) and IFD depth/count. The 1 GiB default budget covers live TIFF directories, copied metadata, codec scratch, sensor and development buffers, and output orientation. The zencodec adapter counts owned input and incremental input windows. Borrowed input, caller-owned buffers and process overhead are outside the budget. Large sensor and RGB buffers use fallible allocation by default.
 
 ```rust,no_run
 use zenraw::{decode, RawDecodeConfig, RawError, RawLimitKind};
