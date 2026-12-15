@@ -366,9 +366,7 @@ pub fn demosaic_xtrans_multipass(
 
     // Copy known Green sites and fill 3-pixel borders
     for row in 0..height {
-        if (row & 63) == 0 {
-            pulse.check().map_err(|r| at!(DevelopError::from(r)))?;
-        }
+        pulse.check().map_err(|r| at!(DevelopError::from(r)))?;
         let r_off = row * width;
         let pr = (row % 6) * 6;
         let is_border = row < 3 || row + 3 >= height;
@@ -446,13 +444,12 @@ pub fn demosaic_xtrans_multipass(
     };
 
     // Prime rows 2 and 3 into ring slots 2 and 0
+    pulse.check().map_err(|r| at!(DevelopError::from(r)))?;
     compute_aff_row(2, &mut aff_ring[2], &mut gest_ring[2]);
     compute_aff_row(3, &mut aff_ring[0], &mut gest_ring[0]);
 
     for row in 3..(height - 3) {
-        if (row & 31) == 0 {
-            pulse.check().map_err(|r| at!(DevelopError::from(r)))?;
-        }
+        pulse.check().map_err(|r| at!(DevelopError::from(r)))?;
         compute_aff_row(
             row + 1,
             &mut aff_ring[(row + 1) % 3],
@@ -498,11 +495,14 @@ pub fn demosaic_xtrans_multipass(
     drop(gest_ring);
 
     // ── Pass 2: Same-color difference consistency refinement for Green at R/B sites ──
-    let mut green_ref: Vec<f32> = green.clone();
+    pulse.check().map_err(|r| at!(DevelopError::from(r)))?;
+    let mut green_ref: Vec<f32> = alloc_zeroed(alloc_pref, true, n)?;
+    for (dst, src) in green_ref.chunks_mut(65_536).zip(green.chunks(65_536)) {
+        pulse.check().map_err(|r| at!(DevelopError::from(r)))?;
+        dst.copy_from_slice(src);
+    }
     for row in 3..(height - 3) {
-        if (row & 31) == 0 {
-            pulse.check().map_err(|r| at!(DevelopError::from(r)))?;
-        }
+        pulse.check().map_err(|r| at!(DevelopError::from(r)))?;
         let r_off = row * width;
         let pr = (row % 6) * 6;
         for col in 3..(width - 3) {
@@ -540,9 +540,7 @@ pub fn demosaic_xtrans_multipass(
 
     // ── Stage 2: Green-edge-guided (R-G, B-G) chroma reconstruction on refined Green ──
     for row in 0..height {
-        if (row & 31) == 0 {
-            pulse.check().map_err(|r| at!(DevelopError::from(r)))?;
-        }
+        pulse.check().map_err(|r| at!(DevelopError::from(r)))?;
         let r_off = row * width;
         let pr = (row % 6) * 6;
         let is_interior_row = row >= 2 && row + 2 < height;

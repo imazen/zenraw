@@ -490,13 +490,12 @@ pub(crate) fn suppress_false_color_median(
         }
     };
 
+    pulse.check().map_err(|r| at!(DevelopError::from(r)))?;
     load_row(1, rgb, &mut dr_ring[1], &mut db_ring[1]);
     load_row(2, rgb, &mut dr_ring[2], &mut db_ring[2]);
 
     for row in 2..(height - 2) {
-        if (row & 63) == 0 {
-            pulse.check().map_err(|r| at!(DevelopError::from(r)))?;
-        }
+        pulse.check().map_err(|r| at!(DevelopError::from(r)))?;
         load_row(
             row + 1,
             rgb,
