@@ -9,6 +9,7 @@
 //! - `GainMap` (Opcode 9 — critical for Samsung/Pixel/iPhone lens shading correction)
 //! - `DeltaPerRow` (10), `DeltaPerColumn` (11), `ScalePerRow` (12), `ScalePerColumn` (13)
 
+use alloc::format;
 use alloc::vec::Vec;
 use whereat::at;
 use zenraw_parse::{AllocPref, AreaSpec, DngOpcode, OpcodeEntry, WarpRectilinearPlane};
@@ -202,9 +203,12 @@ pub fn apply_opcode_list(
                     )?;
                 }
             }
-            DngOpcode::TrimBounds { .. } | DngOpcode::Unknown { .. } => {
-                // TrimBounds is applied via ActiveArea/DefaultCrop; unknown optional opcodes skip safely.
+            DngOpcode::Unknown { id, .. } if !entry.is_optional() => {
+                return Err(at!(DevelopError::UnsupportedFeature(format!(
+                    "required DNG opcode {id}"
+                ))));
             }
+            DngOpcode::TrimBounds { .. } | DngOpcode::Unknown { .. } => {}
             _ => {}
         }
     }

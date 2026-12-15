@@ -24,7 +24,7 @@ use zenpixels::PixelFormat;
 
 use crate::error::{RawError, RawLimitKind};
 use crate::observation::observation;
-use crate::{AllocPref, FileFormat, OutputMode, RawDecodeConfig, RawInfo, classify};
+use crate::{AllocPref, DecodeLimits, FileFormat, OutputMode, RawDecodeConfig, RawInfo, classify};
 
 fn wrap_err(e: At<RawError>) -> At<CodecError> {
     CodecError::of(e)
@@ -256,6 +256,52 @@ pub struct RawDecodeJob {
     incremental_probe: Option<Arc<std::sync::OnceLock<ImageInfo>>>,
 }
 
+impl RawDecodeJob {
+    fn effective_parse_limits(&self) -> DecodeLimits {
+        let native = self.config.limits();
+        let alloc = match alloc_pref_from_zencodec(self.limits.prefer_fallible_allocations) {
+            AllocPref::CodecDefault => native.alloc_pref(),
+            explicit => explicit,
+        };
+        native
+            .clone()
+            .with_max_input_bytes(
+                native
+                    .max_input_bytes()
+                    .min(self.limits.max_input_bytes.unwrap_or(u64::MAX)),
+            )
+            .with_max_memory_bytes(
+                native
+                    .max_memory_bytes()
+                    .min(self.limits.max_memory_bytes.unwrap_or(u64::MAX)),
+            )
+            .with_max_pixels(
+                native
+                    .max_pixels()
+                    .min(self.limits.max_pixels.unwrap_or(u64::MAX)),
+            )
+            .with_alloc_pref(alloc)
+    }
+
+    fn probe_raw_info(
+        &self,
+        data: &[u8],
+        pulse: &dyn how_far::Pulse,
+    ) -> Result<RawInfo, At<CodecError>> {
+        let info = crate::probe_inner(
+            data,
+            &self.effective_parse_limits(),
+            self.config.develop_config().apply_crop(),
+            pulse,
+        )
+        .map_err(wrap_err)?;
+        self.limits
+            .check_dimensions(info.width(), info.height())
+            .map_err(|e| wrap_err(at!(wrap_limit(e))))?;
+        Ok(info)
+    }
+}
+
 impl<'a> zencodec::decode::DecodeJob<'a> for RawDecodeJob {
     type Error = At<CodecError>;
     type Dec = RawDecoder<'a>;
@@ -319,7 +365,7 @@ impl<'a> zencodec::decode::DecodeJob<'a> for RawDecodeJob {
         {
             return Ok(info.clone());
         }
-        let info = crate::probe_inner(data, &obs).map_err(wrap_err)?;
+        let info = self.probe_raw_info(data, &obs)?;
         let info = report_probe_for_hint(build_image_info(data, &info), self.orientation);
         if let Some(cache) = &self.incremental_probe {
             let _ = cache.set(info.clone());
@@ -330,7 +376,7 @@ impl<'a> zencodec::decode::DecodeJob<'a> for RawDecodeJob {
     fn output_info(&self, data: &[u8]) -> Result<OutputInfo, Self::Error> {
         let obs = observation(self.pulse.as_ref(), None);
         enough::Stop::check(&obs).map_err(|r| wrap_err(at!(RawError::from(r))))?;
-        let raw_info = crate::probe_inner(data, &obs).map_err(wrap_err)?;
+        let raw_info = self.probe_raw_info(data, &obs)?;
         let info = build_image_info(data, &raw_info);
 
         let fmt = self
@@ -357,22 +403,16 @@ impl<'a> zencodec::decode::DecodeJob<'a> for RawDecodeJob {
             .map_err(|e| wrap_err(at!(wrap_limit(e))))?;
 
         let out_mode = preferred_output(self.config.develop_config().output(), preferred);
-        let mut config = self
+        let config = self
             .config
             .clone()
             .with_output(out_mode)
-            .with_alloc_pref(alloc_pref_from_zencodec(
-                self.limits.prefer_fallible_allocations,
-            ))
+            .with_limits(self.effective_parse_limits())
             .with_orientation(false);
 
         let obs = observation(self.pulse.as_ref(), None);
         enough::Stop::check(&obs).map_err(|r| wrap_err(at!(RawError::from(r))))?;
-        let info = crate::probe_inner(&data, &obs).map_err(wrap_err)?;
-
-        self.limits
-            .check_dimensions(info.width(), info.height())
-            .map_err(|e| wrap_err(at!(wrap_limit(e))))?;
+        let info = self.probe_raw_info(&data, &obs)?;
 
         let bpp = out_mode
             .pixel_format(config.develop_config().target())
@@ -383,13 +423,6 @@ impl<'a> zencodec::decode::DecodeJob<'a> for RawDecodeJob {
         self.limits
             .check_memory(est_bytes)
             .map_err(|e| wrap_err(at!(wrap_limit(e))))?;
-
-        if let Some(max_px) = self.limits.max_pixels {
-            config = config.with_max_pixels(max_px);
-        }
-        if let Some(max_mem) = self.limits.max_memory_bytes {
-            config = config.with_max_decode_bytes(max_mem);
-        }
 
         drop(obs);
         Ok(RawDecoder {
@@ -463,6 +496,7 @@ impl<'a> zencodec::decode::DecodeJob<'a> for RawDecodeJob {
 struct RawIncremental {
     inner: zencodec::helpers::WholeFileIncremental<RawDecodeJob>,
     probe_job: RawDecodeJob,
+    admission: ResourceLimits,
     output_bytes_per_pixel: u64,
     estimated_output: u64,
     need: [InputRequest; 1],
@@ -484,9 +518,15 @@ impl RawIncremental {
             orientation: job.orientation,
             incremental_probe: job.incremental_probe.clone(),
         };
+        let effective = job.effective_parse_limits();
+        let admission = job
+            .limits
+            .with_max_input_bytes(effective.max_input_bytes())
+            .with_max_memory(effective.max_memory_bytes());
         Self {
             inner: zencodec::helpers::WholeFileIncremental::new(job, preferred),
             probe_job,
+            admission,
             output_bytes_per_pixel,
             estimated_output: 0,
             need: [InputRequest::at_least(0, 1)],
@@ -496,8 +536,7 @@ impl RawIncremental {
     }
 
     fn admit_size(&self, bytes: u64) -> Result<(), At<CodecError>> {
-        self.probe_job
-            .limits
+        self.admission
             .check_input_size(bytes)
             .map_err(|e| wrap_err(at!(wrap_limit(e))))?;
         let retained = bytes.checked_add(self.estimated_output).ok_or_else(|| {
@@ -505,8 +544,7 @@ impl RawIncremental {
                 "RAW input/output size overflows".into()
             )))
         })?;
-        self.probe_job
-            .limits
+        self.admission
             .check_memory(retained)
             .map_err(|e| wrap_err(at!(wrap_limit(e))))?;
         if bytes > isize::MAX as u64 {
@@ -551,10 +589,6 @@ impl IncrementalDecode for RawIncremental {
         if self.inner.info().is_none() && input.offset == 0 {
             match zencodec::decode::DecodeJob::probe(&self.probe_job, input.bytes) {
                 Ok(info) => {
-                    self.probe_job
-                        .limits
-                        .check_dimensions(info.width, info.height)
-                        .map_err(|e| StepError::Codec(wrap_err(at!(wrap_limit(e)))))?;
                     let bytes = u64::from(info.width)
                         .checked_mul(u64::from(info.height))
                         .and_then(|n| n.checked_mul(self.output_bytes_per_pixel))
@@ -598,15 +632,14 @@ impl IncrementalDecode for RawIncremental {
         self.header_ready = self.inner.info().is_some();
         self.needs_input = matches!(progress.event, Event::Need);
         if self.needs_input {
-            let input_cap = self.probe_job.limits.max_input_bytes.unwrap_or(u64::MAX);
+            let input_cap = self.admission.max_input_bytes.unwrap_or(u64::MAX);
             let input_ceiling = if input.total_len.is_none() {
                 input_cap.saturating_add(1)
             } else {
                 input_cap
             };
             let memory_ceiling = self
-                .probe_job
-                .limits
+                .admission
                 .max_memory_bytes
                 .unwrap_or(u64::MAX)
                 .saturating_sub(self.estimated_output);
@@ -630,7 +663,7 @@ impl IncrementalDecode for RawIncremental {
                 }
             };
             if input.offset == 0 && wanted <= input.bytes.len() as u64 {
-                if self.probe_job.limits.max_memory_bytes.is_some() && ceiling == memory_ceiling {
+                if self.admission.max_memory_bytes.is_some() && ceiling == memory_ceiling {
                     return Err(StepError::Codec(wrap_err(at!(RawError::LimitExceeded(
                         RawLimitKind::Memory,
                         "RAW input needs EOF confirmation within the memory budget".into(),

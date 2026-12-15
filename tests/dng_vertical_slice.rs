@@ -251,7 +251,30 @@ fn synthetic_deflate_and_horizontal_predictor_dng_bit_exact() {
 
     // Compression=8 (Deflate), Predictor=2 (Horizontal Differencing)
     let dng = build_synthetic_bayer_dng(w, h, 16, 8, 2, &compressed, vec![]);
-    let raw = parse_raw(&dng, &DecodeLimits::default(), None).expect("deflate DNG parse");
+    use std::sync::atomic::AtomicUsize;
+
+    struct Polls<'a> {
+        count: &'a AtomicUsize,
+        fail_at: usize,
+    }
+
+    impl how_far::Stop for Polls<'_> {
+        fn check(&self) -> Result<(), how_far::StopReason> {
+            if self.count.fetch_add(1, Ordering::Relaxed) == self.fail_at {
+                return Err(how_far::StopReason::TimedOut);
+            }
+            Ok(())
+        }
+    }
+
+    let limits = DecodeLimits::default();
+    let count = AtomicUsize::new(0);
+    let observe = Polls {
+        count: &count,
+        fail_at: usize::MAX,
+    };
+    let raw = parse_raw(&dng, &limits, Some(&how_far::StopOnly::borrowed(&observe)))
+        .expect("deflate DNG parse");
     match raw.data {
         zenraw::RawData::U16(samples) => {
             assert_eq!(
@@ -260,6 +283,23 @@ fn synthetic_deflate_and_horizontal_predictor_dng_bit_exact() {
             );
         }
         _ => panic!("expected U16 raw data"),
+    }
+
+    for fail_at in 0..count.load(Ordering::Relaxed) {
+        count.store(0, Ordering::Relaxed);
+        let stop = Polls {
+            count: &count,
+            fail_at,
+        };
+        let err = parse_raw(&dng, &limits, Some(&how_far::StopOnly::borrowed(&stop)))
+            .expect_err("timeout must stop decode");
+        assert!(
+            matches!(
+                err.error(),
+                RawError::Stopped(how_far::StopReason::TimedOut)
+            ),
+            "poll {fail_at} got {err:?}"
+        );
     }
 }
 

@@ -1399,16 +1399,17 @@ fn decompress_deflate_chunk(
     let mut buf: Vec<u8> = alloc_zeroed(alloc_pref, true, expected.saturating_add(32))?;
     let mut decomp = zenflate::Decompressor::new();
     let stop = PulseStop(pulse);
-    let written = match decomp.zlib_decompress(compressed, &mut buf, stop) {
-        Ok(outcome) => outcome.output_written,
-        Err(_) => {
-            // Fallback to raw deflate if a non-conformant writer omitted zlib wrapper
-            decomp
-                .deflate_decompress(compressed, &mut buf, stop)
-                .map_err(|e| at!(ParseError::Malformed(format!("deflate error: {e:?}"))))?
-                .output_written
-        }
+    let inflated = match decomp.zlib_decompress(compressed, &mut buf, stop) {
+        result @ (Ok(_) | Err(zenflate::DecompressionError::Stopped(_))) => result,
+        // Some writers omit the zlib wrapper.
+        Err(_) => decomp.deflate_decompress(compressed, &mut buf, stop),
     };
+    let written = inflated
+        .map_err(|e| match e {
+            zenflate::DecompressionError::Stopped(reason) => at!(ParseError::from(reason)),
+            other => at!(ParseError::Malformed(format!("deflate error: {other:?}"))),
+        })?
+        .output_written;
     buf.truncate(written);
     if buf.len() < expected {
         return Err(at!(ParseError::UnexpectedEof(format!(

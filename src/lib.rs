@@ -467,12 +467,13 @@ pub fn decode_with_db(
 }
 
 #[cfg(feature = "zencodec")]
-pub(crate) fn probe_inner(data: &[u8], pulse: &dyn how_far::Pulse) -> Result<RawInfo> {
-    let meta = at_crate!(zenraw_parse::probe(
-        data,
-        &DecodeLimits::default(),
-        Some(pulse)
-    ))
-    .map_err_at(RawError::from)?;
-    Ok(RawInfo::from_metadata(&meta, true, false))
+pub(crate) fn probe_inner(
+    data: &[u8],
+    limits: &DecodeLimits,
+    apply_crop: bool,
+    pulse: &dyn how_far::Pulse,
+) -> Result<RawInfo> {
+    let meta =
+        at_crate!(zenraw_parse::probe(data, limits, Some(pulse))).map_err_at(RawError::from)?;
+    Ok(RawInfo::from_metadata(&meta, apply_crop, false))
 }

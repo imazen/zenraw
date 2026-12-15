@@ -205,6 +205,35 @@ fn opcode_list_1_pre_linearization_modifies_raw_before_develop() {
 }
 
 #[test]
+fn dng_development_respects_optional_opcode_flag() {
+    let (w, h) = (32, 32);
+    let strip = make_gradient_bayer_strip(w, h);
+    let config = RawDecodeConfig::new();
+    let reference = build_calibrated_dng(w, h, &strip, vec![]);
+    let expected = decode(&reference, &config, None).expect("reference DNG");
+    let opcode = |flags: u32| {
+        let mut blob = Vec::new();
+        blob.extend_from_slice(&1u32.to_be_bytes());
+        blob.extend_from_slice(&1000u32.to_be_bytes());
+        blob.extend_from_slice(&[1, 6, 0, 0]);
+        blob.extend_from_slice(&flags.to_be_bytes());
+        blob.extend_from_slice(&0u32.to_be_bytes());
+        build_calibrated_dng(w, h, &strip, vec![undef_bytes(0xC741, &blob)])
+    };
+
+    let unsupported = decode(&opcode(0), &config, None).expect_err("required opcode");
+    assert!(matches!(
+        unsupported.error(),
+        zenraw::RawError::UnsupportedFeature(_)
+    ));
+    let optional = decode(&opcode(1), &config, None).expect("optional opcode");
+    assert_eq!(
+        optional.pixels().as_contiguous_samples::<u16>().unwrap(),
+        expected.pixels().as_contiguous_samples::<u16>().unwrap(),
+    );
+}
+
+#[test]
 fn dng_odd_active_area_cfa_phase_and_d65_default_wb() {
     // Sensor is 64x48 with ActiveArea = [13, 11, 45, 59] (ODD top=13, ODD left=11).
     // Per DNG spec, CFAPattern RGGB starts at (13, 11), so inside ActiveArea:
@@ -674,6 +703,53 @@ fn zencodec_testkit_inventory_conformance() {
         "expected Stopped(Cancelled), got {:?}",
         zencodec::errors::CategorizedError::category(err.error())
     );
+}
+
+#[cfg(feature = "zencodec")]
+#[test]
+fn adapter_preflight_respects_crop_and_configured_input_limit() {
+    use std::borrow::Cow;
+    use zencodec::decode::{Decode, DecodeJob, DecoderConfig};
+    use zencodec::{ErrorCategory, ResourceLimits};
+    use zenraw::RawDecoderConfig;
+
+    let (w, h) = (48, 32);
+    let dng = build_calibrated_dng(
+        w,
+        h,
+        &make_gradient_bayer_strip(w, h),
+        vec![longs(0xC68D, &[2, 2, h - 2, w - 2])],
+    );
+    let cfg = RawDecoderConfig::from_config(RawDecodeConfig::new().with_crop(false));
+    let job = cfg.clone().job();
+    let info = job.probe(&dng).unwrap();
+    assert_eq!((info.width, info.height), (w, h));
+    let output_info = job.output_info(&dng).unwrap();
+    assert_eq!((output_info.width, output_info.height), (w, h));
+    let decoded = job
+        .decoder(Cow::Borrowed(&dng), &[])
+        .unwrap()
+        .decode()
+        .unwrap();
+    assert_eq!(
+        (decoded.pixels().width(), decoded.pixels().height()),
+        (w, h)
+    );
+
+    let job_limits = ResourceLimits::none().with_max_input_bytes(dng.len() as u64 + 1);
+    let cfg = RawDecoderConfig::from_config(
+        RawDecodeConfig::new().with_max_input_bytes(dng.len() as u64 - 1),
+    );
+    let job = cfg.job().with_limits(job_limits);
+    for err in [
+        job.probe(&dng).unwrap_err(),
+        job.output_info(&dng).unwrap_err(),
+        job.decoder(Cow::Borrowed(&dng), &[])
+            .err()
+            .expect("input limit"),
+    ] {
+        assert!(matches!(err.error().category(), ErrorCategory::Resource(_)));
+    }
 }
 
 #[test]
