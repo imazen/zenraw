@@ -54,6 +54,17 @@ pub fn decode_tiff_ep(
         .and_then(|p| p.checked_mul(spp))
         .ok_or_else(|| at!(ParseError::Malformed("TIFF-EP output size overflow".into())))?;
 
+    let sensor = (total_samples as u64).saturating_mul(2);
+    let tile_samples = u64::from(meta.tile_width)
+        .saturating_mul(u64::from(meta.tile_height))
+        .saturating_mul(u64::from(meta.samples_per_pixel));
+    let scratch = if meta.compression == tags::COMPRESSION_UNCOMPRESSED {
+        u64::from(meta.tile_width) * u64::from(meta.samples_per_pixel) * 2
+    } else {
+        tile_samples.saturating_mul(4)
+    };
+    limits.check_working_memory(sensor.saturating_add(scratch))?;
+
     let (offsets, counts) = if meta.is_tiled {
         (
             raw.u64_vec(data, bo, tags::TILE_OFFSETS, 65_536),

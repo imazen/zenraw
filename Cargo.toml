@@ -59,7 +59,6 @@ how-far-along = "0.1.0"
 how-far-really = "0.1.0"
 bytemuck = "1.25.2"
 zencodec-testkit = "0.2.0"
-zenflate = { version = "0.6.1", default-features = false, features = ["std", "compress"] }
 zenbench = "0.1.12"
 
 [[bench]]
@@ -67,7 +66,7 @@ name = "develop_pipeline"
 harness = false
 
 [features]
-default = ["std", "deflate"]
+default = ["std"]
 std = [
     "zenraw-parse/std",
     "zenraw-cameras/std",
@@ -77,8 +76,6 @@ std = [
     "zenpixels/std",
 ]
 deflate = ["zenraw-parse/deflate"]
-jpeg = ["std", "zenraw-parse/jpeg"]
-jxl = ["std", "zenraw-parse/jxl"]
 # Opt-in Nikon High Efficiency (HE/HE*) decoder via `ticoraw` (disabled by default).
 nikon-he = ["std", "zenraw-parse/nikon-he"]
 exif = []

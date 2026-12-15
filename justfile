@@ -10,7 +10,7 @@ unit:
 
 # Run LibRaw 0.22.3 0-LSB oracle suite (requires LIBRAW_BIN_DIR + ZENRAW_CORPUS_DIR)
 oracle:
-    ZENRAW_ORACLE_TEST=1 cargo test --release --test libraw_oracle --features nikon-he,jpeg,jxl,exif,xmp,apple -- --nocapture
+    ZENRAW_ORACLE_TEST=1 cargo test --release --test libraw_oracle --features nikon-he,exif,xmp,apple -- --nocapture
 
 # Check key feature permutations & no_std/wasm32 builds
 check:

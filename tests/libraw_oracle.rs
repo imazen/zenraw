@@ -319,7 +319,16 @@ fn check_raw_against_libraw(libraw_bin_dir: &Path, dng_path: &Path) -> Result<()
 
     // 4. Also run full photography development pipeline end-to-end and compare RGB channel balance
     //    against LibRaw 0.22.3 `dcraw_emu -w -6 -o 1 -W` (camera WB, sRGB, no auto-brighten)!
-    let dev = decode(&bytes, &RawDecodeConfig::new(), None)
+    let mut config = RawDecodeConfig::new();
+    if our_spp == 3 && our_w * our_h > 40_000_000 {
+        let err = decode(&bytes, &config, None).expect_err("large LinearRaw default memory cap");
+        assert!(matches!(
+            err.error(),
+            zenraw::RawError::LimitExceeded(zenraw::RawLimitKind::Memory, _)
+        ));
+        config = config.with_max_decode_bytes(2 << 30);
+    }
+    let dev = decode(&bytes, &config, None)
         .map_err(|e| format!("zenraw full develop failed on {}: {e}", dng_path.display()))?;
     assert!(dev.info().width() > 0 && dev.info().height() > 0);
     let dev_u16 = dev
@@ -939,27 +948,21 @@ fn real_extended_corpora_oracle_vs_libraw_0_22_3() {
         }
     }
 
-    // 2. Lossy JPEG LinearRaw DNG (Canon 5D3 Compression=34892) & Canon 7D mRAW (YCbCr 4:2:2)
-    let lossy_dng = corpus.join("dng/dng_lossy_or_jxl.dng");
-    let lossy_bytes = std::fs::read(&lossy_dng).expect("read dng_lossy_or_jxl.dng");
-    match decode(&lossy_bytes, &RawDecodeConfig::new(), None) {
-        Ok(out) => eprintln!(
-            "PASS [lossy JPEG LinearRaw DNG]: dng_lossy_or_jxl.dng -> {}x{}",
-            out.info().width(),
-            out.info().height()
+    // These real files exercise qualified typed refusals.
+    for (path, expected) in [
+        (
+            corpus.join("dng/dng_lossy_or_jxl.dng"),
+            "DNG lossy JPEG tiles",
         ),
-        Err(e) => failures.push(format!("dng_lossy_or_jxl.dng decode failed: {e}")),
-    }
-
-    let mraw = corpus.join("cr2/canon_7d_mraw.cr2");
-    let mraw_bytes = std::fs::read(&mraw).expect("read canon_7d_mraw.cr2");
-    match decode(&mraw_bytes, &RawDecodeConfig::new(), None) {
-        Ok(out) => eprintln!(
-            "PASS [mRAW 4:2:2 CR2]: canon_7d_mraw.cr2 -> {}x{}",
-            out.info().width(),
-            out.info().height()
-        ),
-        Err(e) => failures.push(format!("canon_7d_mraw.cr2 decode failed: {e}")),
+        (corpus.join("cr2/canon_7d_mraw.cr2"), "Canon CR2 sRAW/mRAW"),
+    ] {
+        let bytes = std::fs::read(&path).expect("read real refusal fixture");
+        let error = decode(&bytes, &RawDecodeConfig::new(), None).expect_err(expected);
+        assert!(
+            matches!(error.error(), zenraw::RawError::UnsupportedFeature(message) if message == expected),
+            "{} returned {error}",
+            path.display()
+        );
     }
 
     // 3. Kodak DCR compressed (verify either clean decode or clean UnsupportedCompression, zero panic)

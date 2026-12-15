@@ -224,81 +224,25 @@ fn synthetic_uncompressed_16bit_bayer_dng_end_to_end() {
 }
 
 #[test]
-fn synthetic_deflate_and_horizontal_predictor_dng_bit_exact() {
-    let w = 24u32;
-    let h = 16u32;
-    let mut expected = Vec::with_capacity((w * h) as usize);
-    let mut diff_bytes = Vec::with_capacity((w * h * 2) as usize);
-
-    for r in 0..h {
-        let mut prev = 0u16;
-        for c in 0..w {
-            let v = ((r * 313 + c * 97 + 500) & 0x3FFF) as u16;
-            expected.push(v);
-            let d = v.wrapping_sub(prev);
-            prev = v;
-            diff_bytes.extend_from_slice(&d.to_le_bytes());
-        }
-    }
-
-    // Compress with zenflate zlib
-    let mut comp = zenflate::Compressor::new(zenflate::CompressionLevel::balanced());
-    let mut compressed = vec![0u8; zenflate::Compressor::zlib_compress_bound(diff_bytes.len())];
-    let clen = comp
-        .zlib_compress(&diff_bytes, &mut compressed, how_far::Unstoppable)
-        .unwrap();
-    compressed.truncate(clen);
-
-    // Compression=8 (Deflate), Predictor=2 (Horizontal Differencing)
-    let dng = build_synthetic_bayer_dng(w, h, 16, 8, 2, &compressed, vec![]);
-    use std::sync::atomic::AtomicUsize;
-
-    struct Polls<'a> {
-        count: &'a AtomicUsize,
-        fail_at: usize,
-    }
-
-    impl how_far::Stop for Polls<'_> {
-        fn check(&self) -> Result<(), how_far::StopReason> {
-            if self.count.fetch_add(1, Ordering::Relaxed) == self.fail_at {
-                return Err(how_far::StopReason::TimedOut);
-            }
-            Ok(())
-        }
-    }
-
-    let limits = DecodeLimits::default();
-    let count = AtomicUsize::new(0);
-    let observe = Polls {
-        count: &count,
-        fail_at: usize::MAX,
-    };
-    let raw = parse_raw(&dng, &limits, Some(&how_far::StopOnly::borrowed(&observe)))
-        .expect("deflate DNG parse");
-    match raw.data {
-        zenraw::RawData::U16(samples) => {
-            assert_eq!(
-                samples, expected,
-                "0-LSB mismatch on Deflate+Predictor2 DNG"
-            );
-        }
-        _ => panic!("expected U16 raw data"),
-    }
-
-    for fail_at in 0..count.load(Ordering::Relaxed) {
-        count.store(0, Ordering::Relaxed);
-        let stop = Polls {
-            count: &count,
-            fail_at,
-        };
-        let err = parse_raw(&dng, &limits, Some(&how_far::StopOnly::borrowed(&stop)))
-            .expect_err("timeout must stop decode");
+fn unfinished_dng_sensor_paths_return_unsupported() {
+    for (compression, sample_format, expected) in [
+        (8, 1, "DNG Deflate"),
+        (1, 3, "floating-point DNG sensor samples"),
+        (34892, 1, "DNG lossy JPEG tiles"),
+        (52546, 1, "DNG JPEG XL tiles"),
+    ] {
+        let dng = build_synthetic_bayer_dng(
+            16,
+            16,
+            16,
+            compression,
+            1,
+            &[0; 512],
+            vec![dng_builder::short(339, sample_format)],
+        );
+        let error = parse_raw(&dng, &DecodeLimits::default(), None).expect_err(expected);
         assert!(
-            matches!(
-                err.error(),
-                RawError::Stopped(how_far::StopReason::TimedOut)
-            ),
-            "poll {fail_at} got {err:?}"
+            matches!(error.error(), RawError::UnsupportedFeature(message) if message == expected)
         );
     }
 }
@@ -503,72 +447,6 @@ fn zencodec_adapter_orientation_and_incremental_honesty() {
 }
 
 #[test]
-fn synthetic_f32_deflate_float_predictor_dng_bit_exact() {
-    let w = 16u32;
-    let h = 12u32;
-    let mut expected = Vec::with_capacity((w * h) as usize);
-    for r in 0..h {
-        for c in 0..w {
-            expected.push(0.05 + (r as f32 * 0.04) + (c as f32 * 0.02));
-        }
-    }
-
-    // Apply TIFF Tech Note 3 / DNG Floating-Point Predictor (Predictor=3):
-    // byte-plane shuffle (big-endian MSB plane first) + horizontal byte differencing per row.
-    let mut encoded = Vec::with_capacity((w * h * 4) as usize);
-    let row_f = w as usize;
-    for r in 0..h as usize {
-        let mut planes = vec![0u8; row_f * 4];
-        for c in 0..row_f {
-            let be = expected[r * row_f + c].to_be_bytes();
-            planes[c] = be[0];
-            planes[row_f + c] = be[1];
-            planes[2 * row_f + c] = be[2];
-            planes[3 * row_f + c] = be[3];
-        }
-        // Horizontal byte differencing across the entire 4*width row buffer (TIFF TN3 spec)
-        let mut diff = vec![0u8; planes.len()];
-        diff[0] = planes[0];
-        for i in 1..planes.len() {
-            diff[i] = planes[i].wrapping_sub(planes[i - 1]);
-        }
-        encoded.extend_from_slice(&diff);
-    }
-
-    let mut comp = zenflate::Compressor::new(zenflate::CompressionLevel::balanced());
-    let mut compressed = vec![0u8; zenflate::Compressor::zlib_compress_bound(encoded.len())];
-    let clen = comp
-        .zlib_compress(&encoded, &mut compressed, how_far::Unstoppable)
-        .unwrap();
-    compressed.truncate(clen);
-
-    // SampleFormat=3 (IEEE float), BitsPerSample=32, Compression=8 (Deflate), Predictor=3
-    let dng = build_synthetic_bayer_dng(
-        w,
-        h,
-        32,
-        8,
-        3,
-        &compressed,
-        vec![dng_builder::short(339, 3)], // SampleFormat = IEEEFP
-    );
-    let raw = parse_raw(&dng, &DecodeLimits::default(), None).expect("float DNG parse");
-    match raw.data {
-        zenraw::RawData::F32(actual) => {
-            assert_eq!(actual.len(), expected.len());
-            for (i, (&a, &e)) in actual.iter().zip(expected.iter()).enumerate() {
-                assert_eq!(
-                    a.to_bits(),
-                    e.to_bits(),
-                    "0-bit float mismatch at sample {i}: got {a} vs expected {e}"
-                );
-            }
-        }
-        _ => panic!("expected F32 raw data"),
-    }
-}
-
-#[test]
 fn synthetic_tiff_ep_and_pef_with_camera_db_and_runtime_dcp() {
     let w = 24u32;
     let h = 16u32;
@@ -655,7 +533,7 @@ fn synthetic_tiff_ep_and_pef_with_camera_db_and_runtime_dcp() {
         "runtime .dcp profile must change developed output"
     );
 
-    // 2. Pentax PEF (Make=PENTAX + CFA, uncompressed PackBits 32773, 12-bit packed)
+    // 2. Pentax PEF (Make=PENTAX + CFA, uncompressed 12-bit packed)
     let mut pef_strip = Vec::with_capacity((w * h * 12 / 8) as usize);
     let mut bb: u64 = 0;
     let mut bc: u32 = 0;
@@ -675,7 +553,7 @@ fn synthetic_tiff_ep_and_pef_with_camera_db_and_runtime_dcp() {
             dng_builder::long(0x0100, w),
             dng_builder::long(0x0101, h),
             dng_builder::short(0x0102, 12),
-            dng_builder::short(0x0103, 32773), // Pentax 12-bit packed
+            dng_builder::short(0x0103, 1), // Uncompressed packed Pentax samples
             dng_builder::short(0x0106, 32803), // CFA
             dng_builder::ascii(0x010F, "PENTAX"),
             dng_builder::ascii(0x0110, "PENTAX K-5 II s"),
@@ -730,4 +608,39 @@ fn synthetic_phase6_mlri_denoise_and_highlights_end_to_end() {
         right_g > left_g + 5000,
         "MLRI + denoise should preserve strong step contrast: left={left_g}, right={right_g}"
     );
+}
+
+#[test]
+fn peak_limit_accounts_for_simultaneous_sensor_and_rgb_buffers() {
+    let (w, h) = (16, 16);
+    let strip = vec![0x20; (w * h * 2) as usize];
+    let dng = build_synthetic_bayer_dng(w, h, 16, 1, 1, &strip, vec![]);
+    let config = RawDecodeConfig::new()
+        .with_demosaic(zenraw::DemosaicMethod::Bilinear)
+        .with_output(OutputMode::Linear)
+        .with_highlight_mode(zenraw::HighlightMode::Clip)
+        .with_crop(false)
+        .with_orientation(false);
+
+    // The u16 sensor, f32 normalized CFA and f32 RGB allocations coexist.
+    let peak = u64::from(w * h) * (2 + 4 + 12);
+    let below = config.clone().with_max_decode_bytes(peak - 1);
+    let error = decode(&dng, &below, None).expect_err("limit below combined buffers");
+    assert!(matches!(
+        error.error(),
+        RawError::LimitExceeded(zenraw::RawLimitKind::Memory, _)
+    ));
+
+    let exact = config.clone().with_max_decode_bytes(peak);
+    let admitted = decode(&dng, &exact, None).expect("exact combined buffer budget");
+    let expected = decode(&dng, &config, None).expect("default budget");
+    let actual = admitted.pixels().as_contiguous_samples::<f32>().unwrap();
+    let expected = expected.pixels().as_contiguous_samples::<f32>().unwrap();
+    assert!(
+        actual
+            .iter()
+            .zip(expected)
+            .all(|(a, b)| a.to_bits() == b.to_bits())
+    );
+    assert_eq!(actual.len(), expected.len());
 }

@@ -327,10 +327,32 @@ pub fn decode_dng(
     limits: &DecodeLimits,
     pulse: &dyn how_far::Pulse,
 ) -> Result<RawImage> {
+    decode_dng_with_admission(data, limits, pulse, |meta| {
+        let unsupported = if meta.sample_format == tags::SAMPLE_FORMAT_FLOAT {
+            "floating-point DNG sensor samples"
+        } else {
+            match meta.compression {
+                tags::COMPRESSION_DEFLATE | tags::COMPRESSION_OLD_DEFLATE => "DNG Deflate",
+                tags::COMPRESSION_LOSSY_JPEG => "DNG lossy JPEG tiles",
+                tags::COMPRESSION_JXL => "DNG JPEG XL tiles",
+                _ => return Ok(()),
+            }
+        };
+        Err(at!(ParseError::UnsupportedFeature(unsupported.into())))
+    })
+}
+
+fn decode_dng_with_admission(
+    data: &[u8],
+    limits: &DecodeLimits,
+    pulse: &dyn how_far::Pulse,
+    admit: impl FnOnce(&RawMetadata) -> Result<()>,
+) -> Result<RawImage> {
     pulse.check().map_err(|r| at!(ParseError::from(r)))?;
     let tiff = TiffFile::parse(data, limits).at()?;
     let (raw_ifd, _) = select_raw_ifd(&tiff, data)?;
     let meta = extract_dng_metadata(&tiff, raw_ifd, data, limits)?;
+    admit(&meta)?;
 
     pulse.check().map_err(|r| at!(ParseError::from(r)))?;
     let raw_data = decode_dng_pixels(&tiff, raw_ifd, &meta, data, limits, pulse)?;
@@ -945,6 +967,22 @@ fn decode_dng_pixels(
         bytes_per_sample,
     )?;
 
+    let tile_samples = u64::from(meta.tile_width)
+        .saturating_mul(u64::from(meta.tile_height))
+        .saturating_mul(u64::from(meta.samples_per_pixel));
+    let row_samples = u64::from(meta.tile_width) * u64::from(meta.samples_per_pixel);
+    let scratch = match meta.compression {
+        tags::COMPRESSION_UNCOMPRESSED => row_samples.saturating_mul(8),
+        tags::COMPRESSION_JPEG => tile_samples.saturating_mul(8),
+        tags::COMPRESSION_DEFLATE | tags::COMPRESSION_OLD_DEFLATE => tile_samples
+            .saturating_mul(u64::from(meta.bits_per_sample).div_ceil(8))
+            .saturating_add(row_samples.saturating_mul(9))
+            .saturating_add(32),
+        _ => tile_samples.saturating_mul(8),
+    };
+    let sensor = (total_samples as u64).saturating_mul(bytes_per_sample);
+    limits.check_working_memory(sensor.saturating_add(scratch))?;
+
     let (off_tag, cnt_tag) = if meta.is_tiled {
         (tags::TILE_OFFSETS, tags::TILE_BYTE_COUNTS)
     } else {
@@ -1127,11 +1165,10 @@ fn decode_u16_chunk(
                 let lj = decode_ljpeg(chunk, Some(copy_h), tile_max, limits.alloc_pref(), pulse)?;
                 copy_ljpeg_into_image(&lj, tw, th, x0, y0, copy_w, copy_h, img_w, spp, out)
             } else {
-                decode_lossy_jpeg_chunk(chunk, x0, y0, copy_w, copy_h, img_w, spp, out, pulse)
+                Err(at!(ParseError::UnsupportedFeature(
+                    "DNG JPEG tile without lossless SOF3".into()
+                )))
             }
-        }
-        tags::COMPRESSION_LOSSY_JPEG => {
-            decode_lossy_jpeg_chunk(chunk, x0, y0, copy_w, copy_h, img_w, spp, out, pulse)
         }
         tags::COMPRESSION_DEFLATE | tags::COMPRESSION_OLD_DEFLATE => {
             let raw_rows = decompress_deflate_chunk(
@@ -1159,18 +1196,6 @@ fn decode_u16_chunk(
                 pulse,
             )
         }
-        tags::COMPRESSION_JXL => decode_jxl_u16_chunk(
-            chunk,
-            meta.bits_per_sample,
-            x0,
-            y0,
-            copy_w,
-            copy_h,
-            img_w,
-            spp,
-            limits.alloc_pref(),
-            out,
-        ),
         other => Err(at!(ParseError::UnsupportedType(format!(
             "unsupported DNG compression type {other}"
         )))),
@@ -1208,19 +1233,6 @@ fn decode_float_chunk(
                 pulse,
             )?;
             &raw_buf
-        }
-        tags::COMPRESSION_JXL => {
-            return decode_jxl_f32_chunk(
-                chunk,
-                x0,
-                y0,
-                copy_w,
-                copy_h,
-                img_w,
-                spp,
-                limits.alloc_pref(),
-                out,
-            );
         }
         other => {
             return Err(at!(ParseError::UnsupportedType(format!(
@@ -1377,7 +1389,7 @@ fn copy_ljpeg_into_image(
     ))))
 }
 
-#[cfg(feature = "deflate")]
+#[cfg(test)]
 fn decompress_deflate_chunk(
     compressed: &[u8],
     tw: usize,
@@ -1420,7 +1432,7 @@ fn decompress_deflate_chunk(
     Ok(buf)
 }
 
-#[cfg(not(feature = "deflate"))]
+#[cfg(not(test))]
 fn decompress_deflate_chunk(
     _compressed: &[u8],
     _tw: usize,
@@ -1435,317 +1447,208 @@ fn decompress_deflate_chunk(
     )))
 }
 
-#[cfg(feature = "jpeg")]
-#[allow(clippy::too_many_arguments)]
-fn decode_lossy_jpeg_chunk(
-    chunk: &[u8],
-    x0: usize,
-    y0: usize,
-    copy_w: usize,
-    copy_h: usize,
-    img_w: usize,
-    spp: usize,
-    out: &mut [u16],
-    pulse: &dyn how_far::Pulse,
-) -> Result<()> {
-    let fmt = if spp == 1 {
-        zenjpeg::decoder::PixelFormat::Gray
-    } else {
-        zenjpeg::decoder::PixelFormat::Rgb
-    };
-    let dec = zenjpeg::decoder::Decoder::new().output_format(fmt);
-    let res = dec.decode(chunk, PulseStop(pulse)).map_err(|e| {
-        at!(ParseError::Malformed(format!(
-            "JPEG tile decode failed: {e}"
-        )))
-    })?;
-    let pixels = res.pixels_u8().ok_or_else(|| {
-        at!(ParseError::Malformed(
-            "JPEG tile produced no u8 pixels".into()
-        ))
-    })?;
-    let jw = res.width() as usize;
-    let jh = res.height() as usize;
-    let jc = if spp == 1 { 1 } else { 3 };
-    let cw = copy_w.min(jw);
-    let ch = copy_h.min(jh);
-    for r in 0..ch {
-        let src_row = &pixels[r * jw * jc..(r * jw + cw) * jc];
-        let dst_off = ((y0 + r) * img_w + x0) * spp;
-        if spp == jc {
-            for (d, &s) in out[dst_off..dst_off + cw * spp].iter_mut().zip(src_row) {
-                *d = u16::from(s);
-            }
-        } else {
-            for x in 0..cw {
-                for c in 0..spp.min(jc) {
-                    out[dst_off + x * spp + c] = u16::from(src_row[x * jc + c]);
-                }
-            }
-        }
-    }
-    Ok(())
-}
-
-#[cfg(not(feature = "jpeg"))]
-#[allow(clippy::too_many_arguments)]
-fn decode_lossy_jpeg_chunk(
-    _chunk: &[u8],
-    _x0: usize,
-    _y0: usize,
-    _copy_w: usize,
-    _copy_h: usize,
-    _img_w: usize,
-    _spp: usize,
-    _out: &mut [u16],
-    _pulse: &dyn how_far::Pulse,
-) -> Result<()> {
-    Err(at!(ParseError::UnsupportedFeature(
-        "Lossy JPEG-compressed DNG requires the `jpeg` feature".into()
-    )))
-}
-
-#[cfg(feature = "jxl")]
-#[allow(clippy::too_many_arguments)]
-fn decode_jxl_u16_chunk(
-    chunk: &[u8],
-    bps: u16,
-    x0: usize,
-    y0: usize,
-    copy_w: usize,
-    copy_h: usize,
-    img_w: usize,
-    spp: usize,
-    alloc_pref: AllocPref,
-    out: &mut [u16],
-) -> Result<()> {
-    use zenjxl_decoder::api::{
-        Endianness, JxlColorType, JxlDataFormat, JxlDecoder, JxlDecoderOptions, JxlOutputBuffer,
-        JxlPixelFormat, ProcessingResult, states,
-    };
-
-    let mut input = chunk;
-    let dec = JxlDecoder::<states::Initialized>::new(JxlDecoderOptions::default());
-    let mut dec = match dec
-        .process(&mut input)
-        .map_err(|e| at!(ParseError::Malformed(format!("JXL header error: {e}"))))?
-    {
-        ProcessingResult::Complete { result } => result,
-        ProcessingResult::NeedsMoreInput { .. } => {
-            return Err(at!(ParseError::UnexpectedEof(
-                "truncated JXL tile header".into()
-            )));
-        }
-    };
-    let (jw, jh) = dec.basic_info().size;
-    let color_type = if spp == 1 {
-        JxlColorType::Grayscale
-    } else {
-        JxlColorType::Rgb
-    };
-    let jc = color_type.samples_per_pixel();
-    let bit_depth = (bps.clamp(8, 16)) as u8;
-    let pixel_format = JxlPixelFormat {
-        color_type,
-        color_data_format: Some(JxlDataFormat::U16 {
-            endianness: Endianness::native(),
-            bit_depth,
-        }),
-        extra_channel_format: alloc::vec![None; dec.basic_info().extra_channels.len()],
-    };
-    dec.set_pixel_format(pixel_format);
-
-    let dec = match dec
-        .process(&mut input)
-        .map_err(|e| at!(ParseError::Malformed(format!("JXL frame error: {e}"))))?
-    {
-        ProcessingResult::Complete { result } => result,
-        ProcessingResult::NeedsMoreInput { .. } => {
-            return Err(at!(ParseError::UnexpectedEof(
-                "truncated JXL tile frame".into()
-            )));
-        }
-    };
-
-    let mut tile: Vec<u16> = alloc_zeroed(alloc_pref, true, jw * jh * jc)?;
-    let row_bytes = jw * jc * 2;
-    let mut bufs = [JxlOutputBuffer::new(
-        bytemuck::cast_slice_mut::<u16, u8>(&mut tile),
-        jh,
-        row_bytes,
-    )];
-    match dec
-        .process(&mut input, &mut bufs)
-        .map_err(|e| at!(ParseError::Malformed(format!("JXL decode error: {e}"))))?
-    {
-        ProcessingResult::Complete { .. } => {}
-        ProcessingResult::NeedsMoreInput { .. } => {
-            return Err(at!(ParseError::UnexpectedEof(
-                "truncated JXL tile pixels".into()
-            )));
-        }
-    }
-
-    let cw = copy_w.min(jw);
-    let ch = copy_h.min(jh);
-    for r in 0..ch {
-        let src_off = r * jw * jc;
-        let dst_off = ((y0 + r) * img_w + x0) * spp;
-        if spp == jc {
-            out[dst_off..dst_off + cw * spp].copy_from_slice(&tile[src_off..src_off + cw * spp]);
-        } else {
-            for x in 0..cw {
-                for c in 0..spp.min(jc) {
-                    out[dst_off + x * spp + c] = tile[src_off + x * jc + c];
-                }
-            }
-        }
-    }
-    Ok(())
-}
-
-#[cfg(not(feature = "jxl"))]
-#[allow(clippy::too_many_arguments)]
-fn decode_jxl_u16_chunk(
-    _chunk: &[u8],
-    _bps: u16,
-    _x0: usize,
-    _y0: usize,
-    _copy_w: usize,
-    _copy_h: usize,
-    _img_w: usize,
-    _spp: usize,
-    _alloc_pref: AllocPref,
-    _out: &mut [u16],
-) -> Result<()> {
-    Err(at!(ParseError::UnsupportedFeature(
-        "JPEG XL-compressed DNG requires the `jxl` feature".into()
-    )))
-}
-
-#[cfg(feature = "jxl")]
-#[allow(clippy::too_many_arguments)]
-fn decode_jxl_f32_chunk(
-    chunk: &[u8],
-    x0: usize,
-    y0: usize,
-    copy_w: usize,
-    copy_h: usize,
-    img_w: usize,
-    spp: usize,
-    alloc_pref: AllocPref,
-    out: &mut [f32],
-) -> Result<()> {
-    use zenjxl_decoder::api::{
-        Endianness, JxlColorType, JxlDataFormat, JxlDecoder, JxlDecoderOptions, JxlOutputBuffer,
-        JxlPixelFormat, ProcessingResult, states,
-    };
-
-    let mut input = chunk;
-    let dec = JxlDecoder::<states::Initialized>::new(JxlDecoderOptions::default());
-    let mut dec = match dec
-        .process(&mut input)
-        .map_err(|e| at!(ParseError::Malformed(format!("JXL header error: {e}"))))?
-    {
-        ProcessingResult::Complete { result } => result,
-        ProcessingResult::NeedsMoreInput { .. } => {
-            return Err(at!(ParseError::UnexpectedEof(
-                "truncated JXL float tile header".into()
-            )));
-        }
-    };
-    let (jw, jh) = dec.basic_info().size;
-    let color_type = if spp == 1 {
-        JxlColorType::Grayscale
-    } else {
-        JxlColorType::Rgb
-    };
-    let jc = color_type.samples_per_pixel();
-    let pixel_format = JxlPixelFormat {
-        color_type,
-        color_data_format: Some(JxlDataFormat::F32 {
-            endianness: Endianness::native(),
-        }),
-        extra_channel_format: alloc::vec![None; dec.basic_info().extra_channels.len()],
-    };
-    dec.set_pixel_format(pixel_format);
-
-    let dec = match dec
-        .process(&mut input)
-        .map_err(|e| at!(ParseError::Malformed(format!("JXL frame error: {e}"))))?
-    {
-        ProcessingResult::Complete { result } => result,
-        ProcessingResult::NeedsMoreInput { .. } => {
-            return Err(at!(ParseError::UnexpectedEof(
-                "truncated JXL float tile frame".into()
-            )));
-        }
-    };
-
-    let mut tile: Vec<f32> = alloc_zeroed(alloc_pref, true, jw * jh * jc)?;
-    let row_bytes = jw * jc * 4;
-    let mut bufs = [JxlOutputBuffer::new(
-        bytemuck::cast_slice_mut::<f32, u8>(&mut tile),
-        jh,
-        row_bytes,
-    )];
-    match dec
-        .process(&mut input, &mut bufs)
-        .map_err(|e| at!(ParseError::Malformed(format!("JXL decode error: {e}"))))?
-    {
-        ProcessingResult::Complete { .. } => {}
-        ProcessingResult::NeedsMoreInput { .. } => {
-            return Err(at!(ParseError::UnexpectedEof(
-                "truncated JXL float tile pixels".into()
-            )));
-        }
-    }
-
-    let cw = copy_w.min(jw);
-    let ch = copy_h.min(jh);
-    for r in 0..ch {
-        let src_off = r * jw * jc;
-        let dst_off = ((y0 + r) * img_w + x0) * spp;
-        if spp == jc {
-            out[dst_off..dst_off + cw * spp].copy_from_slice(&tile[src_off..src_off + cw * spp]);
-        } else {
-            for x in 0..cw {
-                for c in 0..spp.min(jc) {
-                    out[dst_off + x * spp + c] = tile[src_off + x * jc + c];
-                }
-            }
-        }
-    }
-    Ok(())
-}
-
-#[cfg(not(feature = "jxl"))]
-#[allow(clippy::too_many_arguments)]
-fn decode_jxl_f32_chunk(
-    _chunk: &[u8],
-    _x0: usize,
-    _y0: usize,
-    _copy_w: usize,
-    _copy_h: usize,
-    _img_w: usize,
-    _spp: usize,
-    _alloc_pref: AllocPref,
-    _out: &mut [f32],
-) -> Result<()> {
-    Err(at!(ParseError::UnsupportedFeature(
-        "JPEG XL-compressed DNG requires the `jxl` feature".into()
-    )))
-}
-
-/// Tiny `enough::Stop` bridge over `&dyn how_far::Pulse` for `zenflate`/`zenjpeg`.
-#[cfg(any(feature = "deflate", feature = "jpeg"))]
+/// Tiny `enough::Stop` bridge over `&dyn how_far::Pulse` for the Deflate qualification controls.
+#[cfg(test)]
 #[derive(Clone, Copy)]
 struct PulseStop<'a>(&'a dyn how_far::Pulse);
 
-#[cfg(any(feature = "deflate", feature = "jpeg"))]
+#[cfg(test)]
 impl enough::Stop for PulseStop<'_> {
     #[inline]
     fn check(&self) -> core::result::Result<(), enough::StopReason> {
         self.0.check()
+    }
+}
+
+#[cfg(test)]
+mod qualification {
+    use alloc::{vec, vec::Vec};
+    use core::sync::atomic::Ordering;
+
+    use super::{DecodeLimits, ParseError, RawData, RawImage, Result, decode_dng_with_admission};
+
+    fn parse_fixture(
+        data: &[u8],
+        limits: &DecodeLimits,
+        pulse: Option<&dyn how_far::Pulse>,
+    ) -> Result<RawImage> {
+        decode_dng_with_admission(data, limits, pulse.unwrap_or(&how_far::NoPulse), |_| Ok(()))
+    }
+
+    fn build_synthetic_bayer_dng(
+        w: u32,
+        h: u32,
+        bps: u16,
+        compression: u16,
+        predictor: u16,
+        strip: &[u8],
+        sample_format: u16,
+    ) -> Vec<u8> {
+        let mut entries = [
+            (0x0100u16, 4u16, 1u32, w),
+            (0x0101, 4, 1, h),
+            (0x0102, 3, 1, u32::from(bps)),
+            (0x0103, 3, 1, u32::from(compression)),
+            (0x0106, 3, 1, 32803),
+            (0x0111, 4, 1, 0),
+            (0x0115, 3, 1, 1),
+            (0x0116, 4, 1, h),
+            (0x0117, 4, 1, strip.len() as u32),
+            (0x013D, 3, 1, u32::from(predictor)),
+            (0x0153, 3, 1, u32::from(sample_format)),
+            (0x828D, 3, 2, u32::from_le_bytes([2, 0, 2, 0])),
+            (0x828E, 1, 4, u32::from_le_bytes([0, 1, 1, 2])),
+            (0xC612, 1, 4, u32::from_le_bytes([1, 6, 0, 0])),
+        ];
+        entries[5].3 = (8 + 2 + entries.len() * 12 + 4) as u32;
+        let mut tiff = b"II*\0\x08\0\0\0".to_vec();
+        tiff.extend_from_slice(&(entries.len() as u16).to_le_bytes());
+        for (tag, field_type, count, value) in entries {
+            tiff.extend_from_slice(&tag.to_le_bytes());
+            tiff.extend_from_slice(&field_type.to_le_bytes());
+            tiff.extend_from_slice(&count.to_le_bytes());
+            tiff.extend_from_slice(&value.to_le_bytes());
+        }
+        tiff.extend_from_slice(&0u32.to_le_bytes());
+        tiff.extend_from_slice(strip);
+        tiff
+    }
+
+    #[test]
+    fn synthetic_deflate_and_horizontal_predictor_dng_bit_exact() {
+        let w = 24u32;
+        let h = 16u32;
+        let mut expected = Vec::with_capacity((w * h) as usize);
+        let mut diff_bytes = Vec::with_capacity((w * h * 2) as usize);
+
+        for r in 0..h {
+            let mut prev = 0u16;
+            for c in 0..w {
+                let v = ((r * 313 + c * 97 + 500) & 0x3FFF) as u16;
+                expected.push(v);
+                let d = v.wrapping_sub(prev);
+                prev = v;
+                diff_bytes.extend_from_slice(&d.to_le_bytes());
+            }
+        }
+
+        // Compress with zenflate zlib
+        let mut comp = zenflate::Compressor::new(zenflate::CompressionLevel::balanced());
+        let mut compressed = vec![0u8; zenflate::Compressor::zlib_compress_bound(diff_bytes.len())];
+        let clen = comp
+            .zlib_compress(&diff_bytes, &mut compressed, how_far::Unstoppable)
+            .unwrap();
+        compressed.truncate(clen);
+
+        // Compression=8 (Deflate), Predictor=2 (Horizontal Differencing)
+        let dng = build_synthetic_bayer_dng(w, h, 16, 8, 2, &compressed, 1);
+        use std::sync::atomic::AtomicUsize;
+
+        struct Polls<'a> {
+            count: &'a AtomicUsize,
+            fail_at: usize,
+        }
+
+        impl how_far::Stop for Polls<'_> {
+            fn check(&self) -> core::result::Result<(), how_far::StopReason> {
+                if self.count.fetch_add(1, Ordering::Relaxed) == self.fail_at {
+                    return Err(how_far::StopReason::TimedOut);
+                }
+                Ok(())
+            }
+        }
+
+        let limits = DecodeLimits::default();
+        let count = AtomicUsize::new(0);
+        let observe = Polls {
+            count: &count,
+            fail_at: usize::MAX,
+        };
+        let raw = parse_fixture(&dng, &limits, Some(&how_far::StopOnly::borrowed(&observe)))
+            .expect("deflate DNG parse");
+        match raw.data {
+            RawData::U16(samples) => {
+                assert_eq!(
+                    samples, expected,
+                    "0-LSB mismatch on Deflate+Predictor2 DNG"
+                );
+            }
+            _ => panic!("expected U16 raw data"),
+        }
+
+        for fail_at in 0..count.load(Ordering::Relaxed) {
+            count.store(0, Ordering::Relaxed);
+            let stop = Polls {
+                count: &count,
+                fail_at,
+            };
+            let err = parse_fixture(&dng, &limits, Some(&how_far::StopOnly::borrowed(&stop)))
+                .expect_err("timeout must stop decode");
+            assert!(
+                matches!(
+                    err.error(),
+                    ParseError::Stopped(how_far::StopReason::TimedOut)
+                ),
+                "poll {fail_at} got {err:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn synthetic_f32_deflate_float_predictor_dng_bit_exact() {
+        let w = 16u32;
+        let h = 12u32;
+        let mut expected = Vec::with_capacity((w * h) as usize);
+        for r in 0..h {
+            for c in 0..w {
+                expected.push(0.05 + (r as f32 * 0.04) + (c as f32 * 0.02));
+            }
+        }
+
+        // Apply TIFF Tech Note 3 / DNG Floating-Point Predictor (Predictor=3):
+        // byte-plane shuffle (big-endian MSB plane first) + horizontal byte differencing per row.
+        let mut encoded = Vec::with_capacity((w * h * 4) as usize);
+        let row_f = w as usize;
+        for r in 0..h as usize {
+            let mut planes = vec![0u8; row_f * 4];
+            for c in 0..row_f {
+                let be = expected[r * row_f + c].to_be_bytes();
+                planes[c] = be[0];
+                planes[row_f + c] = be[1];
+                planes[2 * row_f + c] = be[2];
+                planes[3 * row_f + c] = be[3];
+            }
+            // Horizontal byte differencing across the entire 4*width row buffer (TIFF TN3 spec)
+            let mut diff = vec![0u8; planes.len()];
+            diff[0] = planes[0];
+            for i in 1..planes.len() {
+                diff[i] = planes[i].wrapping_sub(planes[i - 1]);
+            }
+            encoded.extend_from_slice(&diff);
+        }
+
+        let mut comp = zenflate::Compressor::new(zenflate::CompressionLevel::balanced());
+        let mut compressed = vec![0u8; zenflate::Compressor::zlib_compress_bound(encoded.len())];
+        let clen = comp
+            .zlib_compress(&encoded, &mut compressed, how_far::Unstoppable)
+            .unwrap();
+        compressed.truncate(clen);
+
+        // SampleFormat=3 (IEEE float), BitsPerSample=32, Compression=8 (Deflate), Predictor=3
+        let dng = build_synthetic_bayer_dng(w, h, 32, 8, 3, &compressed, 3);
+        let raw = parse_fixture(&dng, &DecodeLimits::default(), None).expect("float DNG parse");
+        match raw.data {
+            RawData::F32(actual) => {
+                assert_eq!(actual.len(), expected.len());
+                for (i, (&a, &e)) in actual.iter().zip(expected.iter()).enumerate() {
+                    assert_eq!(
+                        a.to_bits(),
+                        e.to_bits(),
+                        "0-bit float mismatch at sample {i}: got {a} vs expected {e}"
+                    );
+                }
+            }
+            _ => panic!("expected F32 raw data"),
+        }
     }
 }

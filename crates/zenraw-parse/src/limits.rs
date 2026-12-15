@@ -165,6 +165,19 @@ impl DecodeLimits {
         Ok(())
     }
 
+    pub(crate) fn check_working_memory(&self, bytes: u64) -> Result<()> {
+        if bytes > self.max_memory_bytes {
+            return Err(at!(ParseError::LimitExceeded(
+                LimitKind::Memory,
+                format!(
+                    "RAW parser working set {bytes} bytes exceeds limit {}",
+                    self.max_memory_bytes
+                ),
+            )));
+        }
+        Ok(())
+    }
+
     /// Validate dimensions, pixel count, and raw sample buffer byte size.
     pub fn check_image_allocation(
         &self,

@@ -54,6 +54,11 @@ pub fn decode_cr2(
     let tiff = TiffFile::parse(data, limits)?;
     let (mut meta, loc, mk) = build_cr2_metadata(data, &tiff, limits)?;
 
+    if meta.sensor_layout == SensorLayout::LinearRaw {
+        return Err(at!(ParseError::UnsupportedFeature(
+            "Canon CR2 sRAW/mRAW".into()
+        )));
+    }
     let strip = data
         .get(loc.strip_offset..loc.strip_offset + loc.strip_len)
         .ok_or_else(|| {
@@ -62,10 +67,16 @@ pub fn decode_cr2(
             ))
         })?;
 
+    let sensor_samples = u64::from(meta.width)
+        .saturating_mul(u64::from(meta.height))
+        .saturating_mul(u64::from(meta.samples_per_pixel));
     let max_samples = limits
         .max_pixels()
         .saturating_mul(u64::from(meta.samples_per_pixel).max(2))
+        .min(limits.max_memory_bytes() / 2)
         .min(usize::MAX as u64) as usize;
+    let working = if loc.is_sraw { 8 } else { 4 };
+    limits.check_working_memory(sensor_samples.saturating_mul(working))?;
 
     let lj = decode_ljpeg(
         strip,

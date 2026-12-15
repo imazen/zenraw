@@ -7,7 +7,7 @@
 - **`#![forbid(unsafe_code)]`** across all workspace crates (zero `unsafe`).
 - **Zero subprocesses**: pure in-process Rust parsing and development (no `std::process::Command` in library code).
 - **`#![no_std]` + `alloc`** core across all 4 crates (`std` enabled by default and opt-out via `default-features = false`).
-- `DecodeLimits` checks input bytes, geometry and individual buffer sizes. Large sensor and RGB buffers use fallible allocation by default.
+- `DecodeLimits` checks input bytes, geometry and simultaneous pixel-buffer sizes. Large sensor and RGB buffers use fallible allocation by default.
 - `how-far` / `enough` provide cooperative cancellation and progress. The qualification test measures a 20 ms checkpoint budget on its 1 MP fixtures.
 - **Traced errors**: `whereat::At<E>` with `define_at_crate_info!()`, `at!()`, `at_crate!()`, and `.map_err_at(...)`.
 - **Zen supply chain**: built on `zenpixels 0.6`, `zencodec 0.2`, `linear-srgb 0.7`, `zentone 0.3`, `zenflate 0.6`, optional `zenjpeg 0.9` (`jpeg`), optional `zenjxl-decoder 0.3` (`jxl`), optional `zenmeta 0.1` (`inventory`), optional `ticoraw 0.2` (`nikon-he`), and internal `archmage` / `magetypes` / `magemath` (never exposed in public signatures).
@@ -22,15 +22,15 @@ zenraw (facade + EXIF/XMP/Apple helpers + zencodec 0.2 adapter)
 ```
 
 1. **`zenraw-parse`**: Hardened TIFF 6.0 / BigTIFF / ORF / RW2 IFD parser (cycle detection, 64-bit bounds checks), format classifier, ITU-T T.81 Annex H LJPEG-92 decoder (10-bit fast Huffman LUT, predictors 1..=7, `DRI`/RST markers, `Al` point transform, `ssss == 16`, 1×1 & subsampled MCUs), 1..=16-bit & f16/f24/f32 unpackers + predictors 2/3, DNG OpcodeList 1/2/3 parser, `ProfileGainTableMap` (DNG 1.6), `no_std` XMP extractor, EXIF/DNG tag reader & preview extractor, Apple MPF HDR gain-map extractor, and vendor RAW decoders:
-   - Adobe DNG 1.0–1.7.1 (Uncompressed, LJPEG-92, Deflate via `zenflate`, optional Lossy JPEG via `zenjpeg`, optional JXL via `zenjxl-decoder`)
-   - Canon CR2 (12/14-bit sliced LJPEG-92 Bayer + 4:2:2/4:2:0 sRAW/mRAW)
+   - Adobe DNG (Integer uncompressed and lossless JPEG)
+   - Canon CR2 (12/14-bit sliced LJPEG-92 Bayer)
    - Nikon NEF (12/14-bit uncompressed, lossless Huffman, Lossy Type 1 & Type 2 curves, opt-in `nikon-he` via `ticoraw`)
    - Sony ARW (ARW 1.0, ARW 2.x compressed/uncompressed, ARW 4.0 tiled LJPEG-92 Bayer & 15-bit YCbCr, decrypted `SR2SubIFD`)
    - Fujifilm RAF (Bayer & 6×6 X-Trans, uncompressed & 14-bit lossless `"IS"` Golomb-Rice)
    - Pentax PEF (12/14-bit Huffman `65535` and packed uncompressed)
-   - Panasonic / Leica RW2 / RWL (`II\x55\x00` V4 rotated-chunk 14-pixel delta + uncompressed)
+   - Panasonic / Leica RW2 / RWL (`II\x55\x00` V4 rotated-chunk 14-pixel delta)
    - Olympus / OM System ORF (`IIRO` adaptive Rice-Golomb + `IIRS` interlaced 12-bit BE + uncompressed)
-   - Generic TIFF-EP & Leaf `.mos` (`Compression` 1/6/7/99 + `"PKTS"` metadata)
+   - Leaf Aptus `.mos` (lossless JPEG and `"PKTS"` metadata)
 2. **`zenraw-cameras`**: Dependency-injected `CameraDb` trait, `BuiltinCameraDb` empirical sensor geometry table (e.g. BGGR overrides for tagless Pentax PEF / Olympus E-M1 bodies), runtime Adobe `.dcp` profile reader (`parse_dcp`), and parametric lens correction descriptors (`DistortionModel`, `VignetteModel`, `TcaModel`).
 3. **`zenraw-develop`**: 12-stage photography development pipeline outputting `zenpixels::PixelBuf` with measured `ExactDepth` (integer modes) or `FloatClaims` (float modes) and `#[attune]` SIMD kernels.
 4. **`zenraw` (root)**: Ergonomic public API (`classify`, `is_raw_file`, `probe`, `probe_with_limits`, `parse_raw`, `decode`, `decode_with_db`), `RawDecodeConfig` builder, `exif` / `xmp` / `apple` metadata helpers, `how-far` multi-stage progress, and optional `zencodec 0.2` adapter (`DNG_FORMAT`, `RAW_FORMAT`, `RawDecoderConfig`, `OrientationHint`, `RawIncremental`, `estimate_decode_resources`, optional `inventory`).

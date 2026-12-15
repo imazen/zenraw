@@ -48,7 +48,7 @@ pub use tone::ToneCurveMode;
 use alloc::format;
 use whereat::{ResultAtExt, at};
 use zenpixels::{ExactDepth, FloatClaims, PixelBuf, PixelFormat, SampleClaims};
-use zenraw_parse::{AllocPref, RawImage, SensorLayout};
+use zenraw_parse::{AllocPref, RawData, RawImage, SensorLayout};
 
 /// Output rendering mode for RAW development.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -315,6 +315,82 @@ pub struct DevelopOutput {
     pub solved_color: SolvedColorTransform,
 }
 
+// Sensor storage remains live while development runs. Compare simultaneous
+// allocations within each stage and take the maximum across stages.
+fn peak_working_bytes(raw: &RawImage, config: &DevelopConfig, pixels: u64) -> u64 {
+    use zenraw_parse::DngOpcode;
+
+    let meta = &raw.metadata;
+    let stored = match &raw.data {
+        RawData::U16(samples) => (samples.capacity() as u64).saturating_mul(2),
+        RawData::F32(samples) => (samples.capacity() as u64).saturating_mul(4),
+        _ => u64::MAX,
+    };
+    let width = u64::from(meta.width);
+    let plane = pixels.saturating_mul(4);
+    let normalized = plane.saturating_mul(u64::from(meta.samples_per_pixel));
+    let rgb = plane.saturating_mul(3);
+    let cfa_scratch = match (meta.sensor_layout, config.demosaic) {
+        (SensorLayout::Bayer, DemosaicMethod::Rcd | DemosaicMethod::Mlri) => {
+            plane.saturating_mul(2).saturating_add(width * 64)
+        }
+        (SensorLayout::XTrans, DemosaicMethod::Rcd) => plane,
+        (SensorLayout::XTrans, DemosaicMethod::Mlri) => plane
+            .saturating_mul(2)
+            .max(plane.saturating_add(width * 96)),
+        _ => 0,
+    };
+    let mut working = normalized.saturating_add(rgb).saturating_add(cfa_scratch);
+
+    let copies_sensor = config.apply_opcodes && !meta.opcode_list_1.is_empty();
+    if copies_sensor {
+        working = working.max(normalized.saturating_mul(3));
+    }
+    let warp = |entry: &zenraw_parse::OpcodeEntry| {
+        matches!(
+            entry.opcode,
+            DngOpcode::WarpRectilinear { .. } | DngOpcode::WarpFisheye { .. }
+        )
+    };
+    if config.apply_opcodes && meta.opcode_list_2.iter().any(warp) {
+        working = working.max(normalized.saturating_mul(2));
+    }
+
+    let (crop_w, crop_h) = if config.apply_crop {
+        meta.cropped_dimensions()
+    } else {
+        (meta.width, meta.height)
+    };
+    let cropped_pixels = u64::from(crop_w)
+        .saturating_mul(u64::from(crop_h))
+        .min(pixels);
+    let cropped_rgb = cropped_pixels.saturating_mul(12);
+    if cropped_pixels < pixels {
+        working = working.max(rgb.saturating_add(cropped_rgb));
+    }
+    if config.apply_orientation && (5..=8).contains(&meta.orientation) {
+        working = working.max(cropped_rgb.saturating_mul(2));
+    }
+    if config.apply_opcodes && meta.opcode_list_3.iter().any(warp) {
+        working = working.max(rgb.saturating_mul(2));
+    }
+    if config.output != OutputMode::CameraRaw {
+        if config.highlight == HighlightMode::Reconstruct {
+            working = working.max(rgb.saturating_add(pixels.saturating_mul(9)));
+        }
+        if config.denoise.is_enabled() {
+            working = working.max(rgb.saturating_mul(2).saturating_add(width * 32));
+        }
+    }
+    let output_bytes = match config.output {
+        OutputMode::Develop => cropped_pixels.saturating_mul(6),
+        OutputMode::DevelopU8 => cropped_pixels.saturating_mul(3),
+        _ => 0,
+    };
+    working = working.max(cropped_rgb.saturating_add(output_bytes.saturating_mul(2)));
+    stored.saturating_add(working)
+}
+
 /// Develop a parsed [`RawImage`] into a `zenpixels::PixelBuf`.
 pub fn develop(
     raw: &RawImage,
@@ -362,14 +438,10 @@ pub fn develop(
             config.max_pixels
         ))));
     }
-    let rgb_f32_bytes = pixels_u64.checked_mul(12).ok_or_else(|| {
-        at!(DevelopError::OutOfMemory(
-            "RGB f32 byte size overflow".into()
-        ))
-    })?;
-    if rgb_f32_bytes > config.max_decode_bytes {
+    let peak = peak_working_bytes(raw, config, pixels_u64);
+    if peak > config.max_decode_bytes {
         return Err(at!(DevelopError::LimitExceeded(format!(
-            "RGB f32 working set {rgb_f32_bytes} bytes exceeds max_decode_bytes {}",
+            "RAW development peak {peak} bytes exceeds max_decode_bytes {}",
             config.max_decode_bytes
         ))));
     }

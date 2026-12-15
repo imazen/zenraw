@@ -66,8 +66,7 @@ pub static RAW_FORMAT: ImageFormatDefinition = ImageFormatDefinition::new(
     "Camera RAW",
     "raw",
     &[
-        "cr2", "cr3", "nef", "nrw", "arw", "srf", "sr2", "rw2", "pef", "orf", "erf", "raf", "3fr",
-        "iiq",
+        "cr2", "nef", "arw", "rw2", "rwl", "pef", "orf", "raf", "mos",
     ],
     "image/x-raw",
     &["image/x-raw", "image/x-dcraw"],
@@ -169,6 +168,7 @@ static DECODE_DESCRIPTORS: &[PixelFormat] = &[
 
 static RAW_DECODE_CAPABILITIES: DecodeCapabilities = DecodeCapabilities::EMPTY
     .with_incremental(true)
+    .with_xmp(true)
     .with_stop(true)
     .with_enforces_max_pixels(true)
     .with_enforces_max_memory(true)
@@ -221,13 +221,14 @@ impl zencodec::decode::DecoderConfig for RawDecoderConfig {
         use zencodec::estimate::{ResourceEstimate, ThreadingInformation};
 
         let pixels = image.pixels();
-        // Measured via heaptrack across 8–24 MP real RAWs (CR2/DNG/RAF): ~27.3 B/px peak heap
-        // (sensor u16 2 B/px + normalized f32 4 B/px + demosaic RGB f32 12 B/px + RCD/orient
-        // scratch ~9–10 B/px), ~78–192 total allocations, ~17 MP/s single-threaded develop.
-        // Budget 30 B/px + 4 MiB fixed overhead (~10% conservative headroom over measured RSS).
-        const FIXED_OVERHEAD: u64 = 4 << 20;
-        let working_set = pixels.saturating_mul(30);
-        let peak = FIXED_OVERHEAD.saturating_add(working_set);
+        // ImageCharacteristics describes the output geometry. It has no
+        // sensor layout or opcode sizes, so size the frame terms for four
+        // floating-point sensor planes and the largest development stage.
+        let row = u64::from(image.width().max(image.height()));
+        let peak = pixels
+            .saturating_mul(64)
+            .saturating_add(row * 96)
+            .saturating_add(4 << 20);
         let wall_ms = pixels / 17_000;
 
         ResourceEstimate::new(peak, wall_ms)
@@ -242,6 +243,7 @@ impl zencodec::decode::DecoderConfig for RawDecoderConfig {
             limits: ResourceLimits::default(),
             orientation: OrientationHint::Preserve,
             incremental_probe: None,
+            reserves_input: false,
         }
     }
 }
@@ -253,6 +255,7 @@ pub struct RawDecodeJob {
     limits: ResourceLimits,
     orientation: OrientationHint,
     incremental_probe: Option<Arc<std::sync::OnceLock<ImageInfo>>>,
+    reserves_input: bool,
 }
 
 impl RawDecodeJob {
@@ -402,11 +405,18 @@ impl<'a> zencodec::decode::DecodeJob<'a> for RawDecodeJob {
             .map_err(|e| wrap_err(at!(wrap_limit(e))))?;
 
         let out_mode = preferred_output(self.config.develop_config().output(), preferred);
+        let mut native_limits = self.effective_parse_limits();
+        if self.reserves_input || matches!(data, Cow::Owned(_)) {
+            let remaining = native_limits
+                .max_memory_bytes()
+                .saturating_sub(data.len() as u64);
+            native_limits = native_limits.with_max_memory_bytes(remaining);
+        }
         let config = self
             .config
             .clone()
             .with_output(out_mode)
-            .with_limits(self.effective_parse_limits())
+            .with_limits(native_limits)
             .with_orientation(false);
 
         let obs = observation(self.pulse.as_ref(), None);
@@ -506,6 +516,7 @@ struct RawIncremental {
 impl RawIncremental {
     fn new(mut job: RawDecodeJob, preferred: &[PixelFormat]) -> Self {
         job.incremental_probe = Some(Arc::new(std::sync::OnceLock::new()));
+        job.reserves_input = true;
         let out_mode = preferred_output(job.config.develop_config().output(), preferred);
         let output_bytes_per_pixel = out_mode
             .pixel_format(job.config.develop_config().target())
@@ -516,6 +527,7 @@ impl RawIncremental {
             limits: job.limits,
             orientation: job.orientation,
             incremental_probe: job.incremental_probe.clone(),
+            reserves_input: false,
         };
         let effective = job.effective_parse_limits();
         let admission = job
@@ -730,6 +742,22 @@ impl RawDecoder<'_> {
             let decoded = DecodeOutput::new(buf, info);
             if hint_bakes(self.orientation) {
                 let applied = resolve_orientation(self.orientation, decoded.info().orientation);
+                if !applied.is_identity() {
+                    let pix = decoded.pixels();
+                    let oriented = u64::from(pix.width())
+                        .saturating_mul(u64::from(pix.height()))
+                        .saturating_mul(pix.format().bytes_per_pixel() as u64)
+                        .saturating_mul(2);
+                    let max = self.config.limits().max_memory_bytes();
+                    if oriented > max {
+                        return Err(at!(RawError::LimitExceeded(
+                            RawLimitKind::Memory,
+                            alloc::format!(
+                                "RAW orientation needs {oriented} bytes, limit is {max}"
+                            ),
+                        )));
+                    }
+                }
                 let baked = progress.run(|pulse| {
                     apply_orientation_to_output_pulse(
                         decoded,

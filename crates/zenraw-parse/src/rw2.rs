@@ -255,7 +255,7 @@ fn build_rw2_metadata(
     let raw_format = ifd0
         .u16_val(data, bo, tags::PANASONIC_RAW_FORMAT)
         .unwrap_or(4);
-    if raw_format > 4 {
+    if raw_format != 4 {
         return Err(at!(ParseError::UnsupportedFeature(format!(
             "Panasonic RW2 RawFormat {raw_format}"
         ))));

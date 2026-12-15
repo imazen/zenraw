@@ -1216,6 +1216,11 @@ fn decode_fuji_is(
         ))));
     }
 
+    if hdr.raw_type == 0 {
+        return Err(at!(ParseError::UnsupportedFeature(
+            "Fujifilm compressed Bayer RAF".into()
+        )));
+    }
     let raw_bits = u32::from(hdr.raw_bits);
     let max_val = (1i32 << raw_bits) - 1;
     let init_a = ((max_val + 32) >> 6).max(4);

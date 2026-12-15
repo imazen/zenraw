@@ -862,6 +862,12 @@ fn decode_arw4_ljpeg(
         .checked_mul(h)
         .and_then(|n| n.checked_mul(spp))
         .ok_or_else(|| at!(ParseError::Malformed("ARW 4.0 output overflow".into())))?;
+    let tile_scratch = (tw as u64).saturating_mul(th as u64).saturating_mul(16);
+    limits.check_working_memory(
+        (total_samples as u64)
+            .saturating_mul(2)
+            .saturating_add(tile_scratch),
+    )?;
     let mut out: Vec<u16> = alloc_zeroed(limits.alloc_pref(), true, total_samples)?;
 
     let is_ycbcr = photometric == tags::PHOTOMETRIC_YCBCR && spp == 3;

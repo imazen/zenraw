@@ -85,7 +85,7 @@ pub fn decode_nef(
     let is_he_strip = strip_offsets
         .first()
         .and_then(|&o| usize::try_from(o).ok())
-        .and_then(|o| data.get(o..o + 4))
+        .and_then(|o| data.get(o..)?.get(..4))
         .is_some_and(|hdr| hdr == b"\xFF\x10\xFF\x50");
     let is_he = meta.compression == tags::COMPRESSION_NIKON_HE
         || mk
@@ -94,6 +94,11 @@ pub fn decode_nef(
             .is_some_and(|c| c == 13 || c == 14)
         || is_he_strip;
 
+    if mk.as_ref().and_then(|m| m.nef_compression) == Some(14) {
+        return Err(at!(ParseError::UnsupportedFeature(
+            "Nikon High Efficiency* (HE*)".into()
+        )));
+    }
     if is_he {
         return decode_nef_he(
             data,
