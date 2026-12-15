@@ -123,6 +123,39 @@ impl OpcodeEntry {
     pub const fn is_optional(&self) -> bool {
         (self.flags & 1) != 0
     }
+
+    pub(crate) fn heap_bytes(&self) -> u64 {
+        match &self.opcode {
+            DngOpcode::WarpRectilinear { planes, .. } => crate::dng::vec_bytes(planes),
+            DngOpcode::WarpFisheye { planes, .. } => crate::dng::vec_bytes(planes),
+            DngOpcode::FixBadPixelsList {
+                bad_points,
+                bad_rects,
+                ..
+            } => crate::dng::vec_bytes(bad_points) + crate::dng::vec_bytes(bad_rects),
+            DngOpcode::MapTable { table, .. } => crate::dng::vec_bytes(table),
+            DngOpcode::MapPolynomial { coeffs, .. } => crate::dng::vec_bytes(coeffs),
+            DngOpcode::GainMap { gains, .. } => crate::dng::vec_bytes(gains),
+            DngOpcode::DeltaPerRow { deltas, .. } | DngOpcode::DeltaPerColumn { deltas, .. } => {
+                crate::dng::vec_bytes(deltas)
+            }
+            DngOpcode::ScalePerRow { scales, .. } | DngOpcode::ScalePerColumn { scales, .. } => {
+                crate::dng::vec_bytes(scales)
+            }
+            _ => 0,
+        }
+    }
+}
+
+/// Upper bound for the entries and their materialized parameters.
+pub(crate) fn allocation_bound(data: &[u8]) -> u64 {
+    let count = data
+        .first_chunk::<4>()
+        .map_or(0, |b| u32::from_be_bytes(*b)) as usize;
+    if count > MAX_OPCODES_PER_LIST || count > data.len().saturating_sub(4) / 16 {
+        return 0; // Rejected before an allocation.
+    }
+    (data.len() as u64).saturating_add(count as u64 * size_of::<OpcodeEntry>() as u64)
 }
 
 /// Parse a big-endian DNG `OpcodeList` tag payload.
@@ -137,6 +170,11 @@ pub fn parse_opcode_list(data: &[u8], alloc_pref: AllocPref) -> Result<Vec<Opcod
         return Err(at!(ParseError::LimitExceeded(
             LimitKind::Structure,
             format!("DNG OpcodeList count {count} exceeds limit {MAX_OPCODES_PER_LIST}"),
+        )));
+    }
+    if count > (data.len() - 4) / 16 {
+        return Err(at!(ParseError::UnexpectedEof(
+            "DNG Opcode header truncated".into()
         )));
     }
 
@@ -192,6 +230,14 @@ struct BeCursor<'a> {
 impl<'a> BeCursor<'a> {
     fn new(buf: &'a [u8]) -> Self {
         Self { buf, pos: 0 }
+    }
+    fn require_bytes(&self, bytes: usize) -> Result<()> {
+        if bytes > self.buf.len() - self.pos {
+            return Err(at!(ParseError::UnexpectedEof(
+                "DNG opcode parameters truncated".into()
+            )));
+        }
+        Ok(())
     }
     fn read_u16(&mut self) -> Result<u16> {
         let s = self
@@ -250,6 +296,7 @@ fn parse_single_opcode(
                     "WarpRectilinear invalid plane count {n_planes}"
                 ))));
             }
+            c.require_bytes(n_planes * 48 + 16)?;
             let mut planes = Vec::with_capacity(n_planes);
             for _ in 0..n_planes {
                 let radial = [c.read_f64()?, c.read_f64()?, c.read_f64()?, c.read_f64()?];
@@ -271,6 +318,7 @@ fn parse_single_opcode(
                     "WarpFisheye invalid plane count {n_planes}"
                 ))));
             }
+            c.require_bytes(n_planes * 32 + 16)?;
             let mut planes = Vec::with_capacity(n_planes);
             for _ in 0..n_planes {
                 planes.push([c.read_f64()?, c.read_f64()?, c.read_f64()?, c.read_f64()?]);
@@ -313,6 +361,7 @@ fn parse_single_opcode(
                     format!("FixBadPixelsList too large: {n_pts} pts, {n_rects} rects"),
                 )));
             }
+            c.require_bytes(n_pts * 8 + n_rects * 16)?;
             let mut bad_points = vec_with_capacity(alloc_pref, true, n_pts)?;
             for _ in 0..n_pts {
                 bad_points.push((c.read_u32()?, c.read_u32()?));
@@ -342,6 +391,7 @@ fn parse_single_opcode(
                     format!("MapTable count {count} exceeds limit"),
                 )));
             }
+            c.require_bytes(count * 2)?;
             let mut table = vec_with_capacity(alloc_pref, true, count)?;
             for _ in 0..count {
                 table.push(c.read_u16()?);
@@ -356,6 +406,7 @@ fn parse_single_opcode(
                     "MapPolynomial degree {degree} exceeds DNG max 8"
                 ))));
             }
+            c.require_bytes((degree + 1) * 8)?;
             let mut coeffs = Vec::with_capacity(degree + 1);
             for _ in 0..=degree {
                 coeffs.push(c.read_f64()?);
@@ -383,6 +434,7 @@ fn parse_single_opcode(
                 )));
             }
             let total_usize = total as usize;
+            c.require_bytes(total_usize * 4)?;
             let mut gains = vec_with_capacity(alloc_pref, true, total_usize)?;
             for _ in 0..total_usize {
                 gains.push(c.read_f32()?);
@@ -408,6 +460,7 @@ fn parse_single_opcode(
                     format!("Row/Col opcode {id} count {count} exceeds limit"),
                 )));
             }
+            c.require_bytes(count * 4)?;
             let mut vals = vec_with_capacity(alloc_pref, true, count)?;
             for _ in 0..count {
                 vals.push(c.read_f32()?);

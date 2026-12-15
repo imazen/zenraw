@@ -340,7 +340,19 @@ fn peak_working_bytes(raw: &RawImage, config: &DevelopConfig, pixels: u64) -> u6
             .max(plane.saturating_add(width * 96)),
         _ => 0,
     };
-    let mut working = normalized.saturating_add(rgb).saturating_add(cfa_scratch);
+    let shifted_cfa = meta
+        .cfa
+        .as_ref()
+        .filter(|cfa| {
+            meta.dng_version.is_some()
+                && (!(meta.active_area[0] as usize).is_multiple_of(cfa.height())
+                    || !(meta.active_area[1] as usize).is_multiple_of(cfa.width()))
+        })
+        .map_or(0, |cfa| cfa.colors().len() as u64);
+    let mut working = normalized
+        .saturating_add(rgb)
+        .saturating_add(cfa_scratch)
+        .saturating_add(shifted_cfa);
 
     let copies_sensor = config.apply_opcodes && !meta.opcode_list_1.is_empty();
     if copies_sensor {
@@ -376,7 +388,8 @@ fn peak_working_bytes(raw: &RawImage, config: &DevelopConfig, pixels: u64) -> u6
     }
     if config.output != OutputMode::CameraRaw {
         if config.highlight == HighlightMode::Reconstruct {
-            working = working.max(rgb.saturating_add(pixels.saturating_mul(9)));
+            // Clip mask, two opponent planes, and old/new sparse index capacities.
+            working = working.max(rgb.saturating_add(pixels.saturating_mul(21)));
         }
         if config.denoise.is_enabled() {
             working = working.max(rgb.saturating_mul(2).saturating_add(width * 32));
@@ -387,8 +400,24 @@ fn peak_working_bytes(raw: &RawImage, config: &DevelopConfig, pixels: u64) -> u6
         OutputMode::DevelopU8 => cropped_pixels.saturating_mul(3),
         _ => 0,
     };
+    if output_bytes != 0
+        && matches!(
+            config.tone_curve,
+            ToneCurveMode::Auto | ToneCurveMode::ProfileOrLinear
+        )
+        && let Some(points) = &meta.color_profile.profile_tone_curve
+        && points.len() >= 4
+    {
+        // Spline points, sorting and slope workspace, then the 4097-entry LUT.
+        let scratch = (points.len() as u64)
+            .saturating_mul(32)
+            .saturating_add(4097 * 4);
+        working = working.max(cropped_rgb.saturating_add(scratch));
+    }
     working = working.max(cropped_rgb.saturating_add(output_bytes.saturating_mul(2)));
-    stored.saturating_add(working)
+    stored
+        .saturating_add(meta.heap_bytes())
+        .saturating_add(working)
 }
 
 /// Develop a parsed [`RawImage`] into a `zenpixels::PixelBuf`.
@@ -457,11 +486,13 @@ pub fn develop(
     let mut sensor = if config.apply_opcodes && !meta.opcode_list_1.is_empty() {
         let patched_data =
             opcodes::apply_opcode_list_1(raw, &meta.opcode_list_1, config.alloc_pref, pulse)?;
-        let patched = RawImage {
-            metadata: meta.clone(),
-            data: patched_data,
-        };
-        normalize::normalize_sensor(&patched, !preserve_upper, config.alloc_pref, pulse)?
+        normalize::normalize_samples(
+            &patched_data,
+            meta,
+            !preserve_upper,
+            config.alloc_pref,
+            pulse,
+        )?
     } else {
         normalize::normalize_sensor(raw, !preserve_upper, config.alloc_pref, pulse)?
     };

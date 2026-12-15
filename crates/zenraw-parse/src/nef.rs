@@ -11,7 +11,7 @@
 //!   12-bit and 14-bit 257-knot floor-interpolated curve — e.g. D3200, D7200).
 //! - Nikon MakerNote metadata: `WB_RBLevels` (`0x000C`), `ColorBalance` v0103 (`0x0097`),
 //!   `BlackLevel` (`0x003D` with 12-bit scale adjustment), `CropHiSpeed` (`0x0045`).
-//! - Nikon High Efficiency HE/HE\* (`Compression = 34718` / `NEFCompression = 13/14` /
+//! - Nikon High Efficiency HE (`Compression = 34718` / `NEFCompression = 13` /
 //!   `FF 10 FF 50` codestream) is gated behind the opt-in Cargo feature `nikon-he`
 //!   (delegating to `ticoraw`, disabled by default). Without `nikon-he`, returns
 //!   `ParseError::UnsupportedFeature`.
@@ -26,11 +26,12 @@ use crate::dng::{
 };
 use crate::error::{AllocPref, LimitKind, ParseError, Result, alloc_zeroed};
 use crate::limits::DecodeLimits;
-use crate::makernote::{NikonMakerNote, parse_nikon_makernote};
+use crate::makernote::{NikonMakerNote, parse_nikon_makernote_checked};
 use crate::tags;
 use crate::tiff::{ByteOrder, Ifd, TiffFile};
 use crate::unpack::unpack_u16_row;
-use crate::xmp::extract_xmp;
+use crate::xmp::extract_xmp_checked;
+use crate::{FileFormat, classify, unsupported_format};
 
 // ── Nikon NEF Canonical Huffman Specifications ───────────────────────
 // Fixed format-defined canonical Huffman code length counts (bits 1..=10)
@@ -54,7 +55,11 @@ const NIKON_14_LOSSLESS_SYMS: [u8; 15] = [7, 6, 8, 5, 9, 4, 10, 3, 11, 12, 2, 0,
 
 /// Probe Nikon NEF metadata without decoding sensor pixels.
 pub fn probe_nef(data: &[u8], limits: &DecodeLimits) -> Result<RawMetadata> {
+    if classify(data) == FileFormat::Nrw {
+        return Err(unsupported_format(FileFormat::Nrw));
+    }
     let tiff = TiffFile::parse(data, limits)?;
+    let limits = &tiff.decode_limits(data, limits, 512)?;
     let (meta, _, _) = build_nef_metadata(data, &tiff, limits)?;
     Ok(meta)
 }
@@ -66,8 +71,15 @@ pub fn decode_nef(
     pulse: &dyn how_far::Pulse,
 ) -> Result<RawImage> {
     pulse.check().map_err(|r| at!(ParseError::from(r)))?;
+    if classify(data) == FileFormat::Nrw {
+        return Err(unsupported_format(FileFormat::Nrw));
+    }
     let tiff = TiffFile::parse(data, limits)?;
-    let (mut meta, raw_ifd_idx, mk) = build_nef_metadata(data, &tiff, limits)?;
+    let limits = &tiff.decode_limits(data, limits, 512)?;
+    let (meta, raw_ifd_idx, mk) = build_nef_metadata(data, &tiff, limits)?;
+    let note_bytes = nikon_table_bytes(mk.as_ref());
+    let xmp_bytes = meta.xmp_bytes();
+    let limits = &limits.after_reserving(note_bytes.saturating_add(xmp_bytes))?;
 
     let bo = tiff.byte_order();
     let raw_ifd = &tiff.ifds()[raw_ifd_idx];
@@ -87,27 +99,18 @@ pub fn decode_nef(
         .and_then(|&o| usize::try_from(o).ok())
         .and_then(|o| data.get(o..)?.get(..4))
         .is_some_and(|hdr| hdr == b"\xFF\x10\xFF\x50");
+    let maker_compression = mk.as_ref().and_then(|note| note.nef_compression);
     let is_he = meta.compression == tags::COMPRESSION_NIKON_HE
-        || mk
-            .as_ref()
-            .and_then(|m| m.nef_compression)
-            .is_some_and(|c| c == 13 || c == 14)
+        || maker_compression == Some(13)
         || is_he_strip;
 
-    if mk.as_ref().and_then(|m| m.nef_compression) == Some(14) {
-        return Err(at!(ParseError::UnsupportedFeature(
-            "Nikon High Efficiency* (HE*)".into()
-        )));
-    }
     if is_he {
-        return decode_nef_he(
-            data,
-            &mut meta,
-            &strip_offsets,
-            &strip_counts,
-            limits,
-            pulse,
-        );
+        if maker_compression != Some(13) {
+            return Err(at!(ParseError::UnsupportedFeature(
+                "Nikon High Efficiency stream with an unidentified HE/HE* mode".into()
+            )));
+        }
+        return decode_nef_he(data, meta, &strip_offsets, &strip_counts, limits, pulse);
     }
 
     let total_samples = w
@@ -140,7 +143,14 @@ pub fn decode_nef(
                     "compressed Nikon NEF missing MakerNote 0x0096 LinearizationTable".into()
                 ))
             })?;
-            let params = parse_nikon_0096(lin_bytes, mk_ref.byte_order, meta.bits_per_sample)?;
+            let params =
+                parse_nikon_0096(lin_bytes, mk_ref.byte_order, meta.bits_per_sample, limits)?;
+            let curve = params.curve.as_ref().map_or(0, |c| c.capacity() as u64 * 2);
+            limits.check_working_memory(
+                (total_samples as u64)
+                    .saturating_mul(2)
+                    .saturating_add(curve),
+            )?;
             decode_nef_compressed(strip, w, h, &params, limits.alloc_pref(), pulse)?
         }
         other => {
@@ -182,21 +192,21 @@ fn extract_single_strip<'a>(
 #[cfg(not(feature = "nikon-he"))]
 fn decode_nef_he(
     _data: &[u8],
-    _meta: &mut RawMetadata,
+    _meta: RawMetadata,
     _strip_offsets: &[u64],
     _strip_counts: &[u64],
     _limits: &DecodeLimits,
     _pulse: &dyn how_far::Pulse,
 ) -> Result<RawImage> {
     Err(at!(ParseError::UnsupportedFeature(
-        "Nikon High Efficiency (HE/HE*) requires opt-in Cargo feature `nikon-he`".into()
+        "Nikon High Efficiency (HE) requires opt-in Cargo feature `nikon-he`".into()
     )))
 }
 
 #[cfg(feature = "nikon-he")]
 fn decode_nef_he(
     data: &[u8],
-    meta: &mut RawMetadata,
+    mut meta: RawMetadata,
     strip_offsets: &[u64],
     strip_counts: &[u64],
     limits: &DecodeLimits,
@@ -221,6 +231,8 @@ fn decode_nef_he(
         other => at!(ParseError::Malformed(format!("Nikon HE: {other}"))),
     };
 
+    let header_bytes = tico_header_bound(strip)?;
+    limits.check_working_memory(header_bytes)?;
     let hdr = ticoraw::header::parse_main_header(strip).map_err(map_tico_err)?;
     if u32::from(hdr.pih.wf) != meta.width || u32::from(hdr.pih.hf) != meta.height {
         return Err(at!(ParseError::Malformed(format!(
@@ -240,6 +252,16 @@ fn decode_nef_he(
         };
     }
 
+    // ticoraw 0.2.0 allocates four i32 quarter-resolution planes and
+    // either a fifth wavelet plane or the full u16 mosaic. Entropy uses
+    // two precinct states, coefficient rows and slice jobs. Reserve
+    // for every slice to allow downstream feature unification with rayon.
+    let slices = (h as u64 / 4).div_ceil(u64::from(hdr.pih.hsl).max(1));
+    let slice_scratch = slices.saturating_mul((w as u64 * 32).saturating_add(64 * 1024));
+    let pixels = total_samples as u64;
+    let frame = (pixels * 6).max(pixels * 4 + slice_scratch);
+    limits.check_working_memory(header_bytes.saturating_add(frame))?;
+    drop(hdr);
     let decoded = ticoraw::decode_ticoraw(strip).map_err(map_tico_err)?;
     pulse.check().map_err(|r| at!(ParseError::from(r)))?;
 
@@ -253,9 +275,37 @@ fn decode_nef_he(
     }
 
     Ok(RawImage {
-        metadata: meta.clone(),
+        metadata: meta,
         data: RawData::U16(decoded.pixels),
     })
+}
+
+#[cfg(feature = "nikon-he")]
+fn tico_header_bound(strip: &[u8]) -> Result<u64> {
+    let mut offset = 2;
+    while let Some(header) = strip.get(offset..).and_then(|rest| rest.first_chunk::<4>()) {
+        let marker = u16::from_be_bytes([header[0], header[1]]);
+        if marker == ticoraw::header::SLH {
+            // Account for payload copies, component storage, and Vec growth in
+            // the index of optional segments, even with empty marker payloads.
+            return Ok((offset as u64).saturating_mul(32).saturating_add(4096));
+        }
+        let size = usize::from(u16::from_be_bytes([header[2], header[3]]));
+        if size < 2 {
+            return Err(at!(ParseError::Malformed(
+                "Nikon HE main header marker length".into()
+            )));
+        }
+        offset = offset.saturating_add(2 + size);
+    }
+    Err(at!(ParseError::UnexpectedEof(
+        "Nikon HE main header".into()
+    )))
+}
+
+fn nikon_table_bytes(note: Option<&NikonMakerNote>) -> u64 {
+    note.and_then(|note| note.linearization_table.as_ref())
+        .map_or(0, |table| table.capacity() as u64)
 }
 
 fn find_nef_raw_ifd(data: &[u8], tiff: &TiffFile) -> Result<usize> {
@@ -332,7 +382,13 @@ fn build_nef_metadata(
 
     limits.check_image_allocation(width, height, 1, 2)?;
 
-    let mk = parse_nikon_makernote(data, tiff, limits);
+    let mk = parse_nikon_makernote_checked(data, tiff, limits)?;
+    if mk.as_ref().and_then(|note| note.nef_compression) == Some(14) {
+        return Err(at!(ParseError::UnsupportedFeature(
+            "Nikon High Efficiency* (HE*)".into()
+        )));
+    }
+    let limits = &limits.after_reserving(nikon_table_bytes(mk.as_ref()))?;
     let cfa = read_ifd_cfa(raw_ifd, data, bo).unwrap_or_else(CfaPattern::rggb);
 
     let active_area = [0u32, 0u32, height, width];
@@ -419,7 +475,7 @@ fn build_nef_metadata(
         opcode_list_1: Vec::new(),
         opcode_list_2: Vec::new(),
         opcode_list_3: Vec::new(),
-        xmp: extract_xmp(data),
+        xmp: extract_xmp_checked(data, limits)?,
         is_tiled: false,
         tile_width: width,
         tile_height: height,
@@ -569,7 +625,12 @@ struct Nikon0096Params {
 }
 
 /// Parse Nikon MakerNote tag `0x0096` (`LinearizationTable`) for compressed NEFs.
-fn parse_nikon_0096(raw: &[u8], bo: ByteOrder, bps: u16) -> Result<Nikon0096Params> {
+fn parse_nikon_0096(
+    raw: &[u8],
+    bo: ByteOrder,
+    bps: u16,
+    limits: &DecodeLimits,
+) -> Result<Nikon0096Params> {
     if raw.len() < 10 {
         return Err(at!(ParseError::Malformed(format!(
             "Nikon 0x0096 table too short ({} bytes)",
@@ -624,6 +685,7 @@ fn parse_nikon_0096(raw: &[u8], bo: ByteOrder, bps: u16) -> Result<Nikon0096Para
                     raw.len()
                 ))));
             }
+            limits.check_working_memory(csize as u64 * 2)?;
             let mut curve = Vec::with_capacity(csize);
             for i in 0..csize {
                 curve.push(read_u16(12 + i * 2));
@@ -658,6 +720,7 @@ fn parse_nikon_0096(raw: &[u8], bo: ByteOrder, bps: u16) -> Result<Nikon0096Para
             }
             let segments = csize - 1;
             let step = (max_val / segments).max(1);
+            limits.check_working_memory(max_val as u64 * 2)?;
             let mut curve = alloc::vec![0u16; max_val];
             for i in 0..segments {
                 let a = i32::from(read_u16(12 + i * 2));
@@ -922,7 +985,13 @@ mod tests {
         for v in [2048u16; 4] {
             raw96.extend_from_slice(&v.to_le_bytes());
         }
-        let params = parse_nikon_0096(&raw96, ByteOrder::LittleEndian, 14).unwrap();
+        let params = parse_nikon_0096(
+            &raw96,
+            ByteOrder::LittleEndian,
+            14,
+            &DecodeLimits::default(),
+        )
+        .unwrap();
         let decoded = decode_nef_compressed(
             &stream,
             w,
@@ -953,7 +1022,8 @@ mod tests {
             };
             raw_l2.extend_from_slice(&val.to_be_bytes());
         }
-        let p2 = parse_nikon_0096(&raw_l2, ByteOrder::BigEndian, 12).unwrap();
+        let p2 =
+            parse_nikon_0096(&raw_l2, ByteOrder::BigEndian, 12, &DecodeLimits::default()).unwrap();
         let curve = p2.curve.as_ref().unwrap();
         assert_eq!(curve[112], 112);
         assert_eq!(curve[114], 115); // 112 + (31 * 2) / 16 = 115 (floor, matching Nikon/LibRaw)

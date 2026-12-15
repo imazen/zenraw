@@ -796,6 +796,13 @@ fn real_nikon_he_opt_in_feature_oracle() {
 
     #[cfg(feature = "nikon-he")]
     {
+        let reduced = zenraw::DecodeLimits::default().with_max_memory_bytes(128 << 20);
+        let error = zenraw::parse_raw(&data, &reduced, None)
+            .expect_err("Nikon HE sensor fits, but delegated codec scratch exceeds the budget");
+        assert!(matches!(
+            error.error(),
+            zenraw::RawError::LimitExceeded(zenraw::RawLimitKind::Memory, _)
+        ));
         let raw = zenraw::parse_raw(&data, &limits, None)
             .expect("decode Nikon Z 9 HE with `nikon-he` feature");
         let zenraw::RawData::U16(samples) = &raw.data else {

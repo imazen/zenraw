@@ -20,11 +20,12 @@ use crate::makernote::{LeafPktsMetadata, parse_leaf_pkts};
 use crate::tags;
 use crate::tiff::{ByteOrder, Ifd, TiffFile};
 use crate::unpack::{undo_horizontal_diff_u16, unpack_u16_row};
-use crate::xmp::extract_xmp;
+use crate::xmp::extract_xmp_checked;
 
 /// Probe generic TIFF-EP / Leaf `.mos` metadata without decoding sensor pixels.
 pub fn probe_tiff_ep(data: &[u8], limits: &DecodeLimits) -> Result<RawMetadata> {
     let tiff = TiffFile::parse(data, limits)?;
+    let limits = &tiff.decode_limits(data, limits, 2 * 1024)?;
     let (meta, _) = build_tiff_ep_metadata(data, &tiff, limits)?;
     Ok(meta)
 }
@@ -37,7 +38,9 @@ pub fn decode_tiff_ep(
 ) -> Result<RawImage> {
     pulse.check().map_err(|r| at!(ParseError::from(r)))?;
     let tiff = TiffFile::parse(data, limits)?;
+    let limits = &tiff.decode_limits(data, limits, 2 * 1024)?;
     let (meta, raw_idx) = build_tiff_ep_metadata(data, &tiff, limits)?;
+    let limits = &limits.after_reserving(meta.xmp_bytes())?;
     if meta.compression == tags::COMPRESSION_PACKBITS {
         return Err(at!(ParseError::UnsupportedFeature(
             "TIFF-EP PackBits".into()
@@ -61,7 +64,9 @@ pub fn decode_tiff_ep(
     let scratch = if meta.compression == tags::COMPRESSION_UNCOMPRESSED {
         u64::from(meta.tile_width) * u64::from(meta.samples_per_pixel) * 2
     } else {
-        tile_samples.saturating_mul(4)
+        tile_samples
+            .saturating_mul(4)
+            .saturating_add(crate::ljpeg::HEADER_HEAP_BYTES)
     };
     limits.check_working_memory(sensor.saturating_add(scratch))?;
 
@@ -399,7 +404,7 @@ fn build_tiff_ep_metadata(
         opcode_list_1: Vec::new(),
         opcode_list_2: Vec::new(),
         opcode_list_3: Vec::new(),
-        xmp: extract_xmp(data),
+        xmp: extract_xmp_checked(data, limits)?,
         is_tiled,
         tile_width,
         tile_height,

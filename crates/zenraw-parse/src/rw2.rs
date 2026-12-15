@@ -25,7 +25,7 @@ use crate::limits::DecodeLimits;
 use crate::tags;
 use crate::tiff::{ByteOrder, TiffFile, TiffKind};
 use crate::unpack::unpack_u16_row;
-use crate::xmp::extract_xmp;
+use crate::xmp::extract_xmp_checked;
 
 /// Chunk byte size for Panasonic V4 rotated-chunk compression (`16 KiB = 1024 × 16-byte blocks`).
 const RW2_V4_CHUNK_BYTES: usize = 0x4000;
@@ -45,6 +45,7 @@ struct Rw2StreamInfo {
 /// Probe Panasonic RW2 / Leica RWL metadata without decoding sensor pixels.
 pub fn probe_rw2(data: &[u8], limits: &DecodeLimits) -> Result<RawMetadata> {
     let tiff = TiffFile::parse(data, limits)?;
+    let limits = &tiff.decode_limits(data, limits, 1024)?;
     let (meta, _) = build_rw2_metadata(data, &tiff, limits)?;
     Ok(meta)
 }
@@ -57,7 +58,9 @@ pub fn decode_rw2(
 ) -> Result<RawImage> {
     pulse.check().map_err(|r| at!(ParseError::from(r)))?;
     let tiff = TiffFile::parse(data, limits)?;
+    let limits = &tiff.decode_limits(data, limits, 1024)?;
     let (meta, info) = build_rw2_metadata(data, &tiff, limits)?;
+    let limits = &limits.after_reserving(meta.xmp_bytes())?;
 
     let w = meta.width as usize;
     let h = meta.height as usize;
@@ -262,10 +265,14 @@ fn build_rw2_metadata(
     }
 
     // XMP: search main TIFF and embedded preview JPEG (`0x002E`) if present
-    let xmp = extract_xmp(data).or_else(|| {
-        ifd0.bytes_val(data, bo, tags::PANASONIC_JPG_FROM_RAW)
-            .and_then(extract_xmp)
-    });
+    let xmp = match extract_xmp_checked(data, limits)? {
+        Some(xmp) => Some(xmp),
+        None => extract_xmp_checked(
+            ifd0.bytes_val(data, bo, tags::PANASONIC_JPG_FROM_RAW)
+                .unwrap_or_default(),
+            limits,
+        )?,
+    };
 
     let color_profile = DngColorProfile {
         analog_balance: [1.0, 1.0, 1.0],

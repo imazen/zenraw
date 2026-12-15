@@ -76,7 +76,7 @@ std = [
     "zenpixels/std",
 ]
 deflate = ["zenraw-parse/deflate"]
-# Opt-in Nikon High Efficiency (HE/HE*) decoder via `ticoraw` (disabled by default).
+# Opt-in Nikon High Efficiency (HE) decoder via `ticoraw` (disabled by default).
 nikon-he = ["std", "zenraw-parse/nikon-he"]
 exif = []
 xmp = []

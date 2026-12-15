@@ -3,8 +3,8 @@
 //! Supports:
 //! - **Uncompressed Bayer & X-Trans RAF** (12-bit LSB-first packed, 14-bit LSB-first
 //!   packed, and 14/16-bit aligned words — e.g. X-A1, X-Pro1, X-E2).
-//! - **Lossless Compressed `"IS"` (`0x4953`) RAF** (X-Trans 6-row 6-pass and Bayer
-//!   2-row 2-pass adaptive Golomb-Rice predictive coding — e.g. X-T2, X-T20, X-T3).
+//! - **Lossless Compressed `"IS"` (`0x4953`) X-Trans RAF** (6-row 6-pass
+//!   adaptive Golomb-Rice predictive coding — e.g. X-T2, X-T20, X-T3).
 //! - Embedded JPEG APP1 EXIF (`Make`, `Model`, `Orientation`, `XMP`), big-endian
 //!   Fujifilm CFA header directory (`0x0100`, `0x0110`, `0x0111`, `0x0130`, reversed
 //!   6×6 X-Trans `0x0131`, `0x2FF0`), and embedded TIFF `FujiIFD` (`0xF000` ->
@@ -25,7 +25,7 @@ use crate::error::{AllocPref, LimitKind, ParseError, Result, alloc_zeroed};
 use crate::limits::DecodeLimits;
 use crate::tags;
 use crate::tiff::{self, ByteOrder, IfdKind, TiffFile};
-use crate::xmp::extract_xmp;
+use crate::xmp::{copy_xmp, extract_xmp_checked};
 
 /// Fixed 16-byte Fujifilm RAF file signature.
 const RAF_MAGIC: &[u8; 16] = b"FUJIFILMCCD-RAW ";
@@ -58,15 +58,14 @@ pub fn decode_raf(
 ) -> Result<RawImage> {
     pulse.check().map_err(|r| at!(ParseError::from(r)))?;
     let (meta, payload) = parse_raf_structure(data, limits)?;
+    let limits = &limits.after_reserving(meta.heap_bytes())?;
 
     limits.check_image_allocation(meta.width, meta.height, 1, 2)?;
     let w = meta.width as usize;
     let h = meta.height as usize;
 
     let samples = match payload.kind {
-        RafPayloadKind::CompressedIs => {
-            decode_fuji_is(payload.bytes, w, h, limits.alloc_pref(), pulse)?
-        }
+        RafPayloadKind::CompressedIs => decode_fuji_is(payload.bytes, w, h, limits, pulse)?,
         RafPayloadKind::Uncompressed { byte_order } => decode_raf_uncompressed(
             payload.bytes,
             w,
@@ -113,6 +112,16 @@ struct JpegExifInfo {
     xmp: Option<String>,
 }
 
+impl JpegExifInfo {
+    fn heap_bytes(&self) -> u64 {
+        [&self.make, &self.model, &self.xmp]
+            .into_iter()
+            .flatten()
+            .map(|s| s.capacity() as u64)
+            .sum()
+    }
+}
+
 fn parse_raf_structure<'a>(
     data: &'a [u8],
     limits: &DecodeLimits,
@@ -123,6 +132,7 @@ fn parse_raf_structure<'a>(
         )));
     }
 
+    let limits = &limits.after_reserving(1024)?; // Header model, CFA and small calibration vectors.
     let hdr_model = read_ascii_trimmed(&data[28..60]);
     let jpeg_off = read_be_u32(data, 84) as usize;
     let jpeg_len = read_be_u32(data, 88) as usize;
@@ -136,13 +146,14 @@ fn parse_raf_structure<'a>(
         if let Some(jpeg_end) = jpeg_off.checked_add(jpeg_len)
             && jpeg_end <= data.len()
         {
-            parse_jpeg_exif(&data[jpeg_off..jpeg_end], limits)
+            parse_jpeg_exif(&data[jpeg_off..jpeg_end], limits)?
         } else {
             JpegExifInfo::default()
         }
     } else {
         JpegExifInfo::default()
     };
+    let limits = &limits.after_reserving(exif.heap_bytes())?;
 
     // 2. Parse big-endian Fujifilm CFA header directory.
     let cfah = if cfa_hdr_len > 0 {
@@ -206,6 +217,7 @@ fn parse_raf_structure<'a>(
 
     if is_tiff {
         let tiff = TiffFile::parse(cfa_block, limits)?;
+        let limits = &limits.after_reserving(tiff.heap_bytes())?;
         byte_order = tiff.byte_order();
         let ifd0 = tiff.ifd0();
         if let Some(fuji_off) = ifd0.u64_val(cfa_block, byte_order, tags::FUJI_RAW_IFD)
@@ -320,6 +332,11 @@ fn parse_raf_structure<'a>(
     // Detect Fuji "IS" lossless compressed stream vs uncompressed.
     let is_compressed = strip_slice.len() >= 16 && &strip_slice[..2] == b"IS";
     let (compression, payload_kind) = if is_compressed {
+        if strip_slice[3] == 0 {
+            return Err(at!(ParseError::UnsupportedFeature(
+                "Fujifilm compressed Bayer RAF".into()
+            )));
+        }
         (tags::COMPRESSION_FUJI_IS, RafPayloadKind::CompressedIs)
     } else {
         (
@@ -342,7 +359,12 @@ fn parse_raf_structure<'a>(
         .model
         .filter(|m| !m.is_empty())
         .unwrap_or_else(|| hdr_model.clone());
-    let unique_camera_model = if model.to_ascii_uppercase().starts_with("FUJIFILM") {
+    limits.check_working_memory((model.len() as u64 + make.len() as u64).saturating_mul(3))?;
+    let unique_camera_model = if model
+        .as_bytes()
+        .get(..8)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case(b"FUJIFILM"))
+    {
         model.clone()
     } else if model.is_empty() {
         make.clone()
@@ -516,10 +538,10 @@ fn parse_cfa_header(buf: &[u8], limits: &DecodeLimits) -> Result<CfaHeaderInfo> 
     Ok(info)
 }
 
-fn parse_jpeg_exif(jpeg: &[u8], limits: &DecodeLimits) -> JpegExifInfo {
+fn parse_jpeg_exif(jpeg: &[u8], limits: &DecodeLimits) -> Result<JpegExifInfo> {
     let mut out = JpegExifInfo::default();
     if jpeg.len() < 4 || jpeg[0] != 0xFF || jpeg[1] != 0xD8 {
-        return out;
+        return Ok(out);
     }
 
     let mut pos = 2usize;
@@ -555,9 +577,16 @@ fn parse_jpeg_exif(jpeg: &[u8], limits: &DecodeLimits) -> JpegExifInfo {
         pos += seg_len;
 
         if marker == 0xE1 {
+            let available = &limits.after_reserving(out.heap_bytes())?;
             if seg.len() >= 14 && &seg[..6] == b"Exif\0\0" {
                 let tiff_slice = &seg[6..];
-                if let Ok(tiff) = TiffFile::parse(tiff_slice, limits) {
+                let tiff = match TiffFile::parse(tiff_slice, available) {
+                    Ok(tiff) => Some(tiff),
+                    Err(error) if error.error().is_allocation_error() => return Err(error),
+                    Err(_) => None,
+                };
+                if let Some(tiff) = tiff {
+                    let available = &tiff.decode_limits(tiff_slice, available, 0)?;
                     let ifd0 = tiff.ifd0();
                     let bo = tiff.byte_order();
                     if let Some(m) = ifd0.ascii_val(tiff_slice, bo, tags::MAKE) {
@@ -572,19 +601,20 @@ fn parse_jpeg_exif(jpeg: &[u8], limits: &DecodeLimits) -> JpegExifInfo {
                         out.orientation = Some(ori);
                     }
                     if out.xmp.is_none() {
-                        out.xmp = extract_xmp(tiff_slice);
+                        out.xmp = extract_xmp_checked(tiff_slice, available)?;
                     }
                 }
             } else if out.xmp.is_none() && seg.starts_with(b"http://ns.adobe.com/xap/1.0/\0") {
                 let xmp_bytes = &seg[29..];
-                if let Ok(s) = core::str::from_utf8(xmp_bytes) {
-                    out.xmp = Some(String::from(s.trim_end_matches('\0')));
-                }
+                out.xmp = copy_xmp(Some(xmp_bytes), available)?.map(|mut packet| {
+                    packet.truncate(packet.trim_end_matches('\0').len());
+                    packet
+                });
             }
         }
     }
 
-    out
+    Ok(out)
 }
 
 // ── Uncompressed RAF Pixel Decoders ──────────────────────────────────
@@ -1205,9 +1235,13 @@ fn decode_fuji_is(
     src: &[u8],
     expected_w: usize,
     expected_h: usize,
-    alloc_pref: AllocPref,
+    limits: &DecodeLimits,
     pulse: &dyn how_far::Pulse,
 ) -> Result<Vec<u16>> {
+    let alloc_pref = limits.alloc_pref();
+    limits.check_working_memory(
+        u64::from(src.get(13).copied().unwrap_or(0)) * size_of::<usize>() as u64,
+    )?;
     let hdr = parse_fuji_is_header(src)?;
     if hdr.raw_width != expected_w || hdr.raw_height != expected_h {
         return Err(at!(ParseError::Malformed(format!(
@@ -1243,6 +1277,10 @@ fn decode_fuji_is(
     let pixels = expected_w
         .checked_mul(expected_h)
         .ok_or_else(|| at!(ParseError::OutOfMemory("Fuji output pixel overflow".into())))?;
+    // At most 20 u16 line buffers, plus the block-size table.
+    let scratch = (hdr.block_size as u64 / 3 + 2) * 40
+        + hdr.block_sizes.capacity() as u64 * size_of::<usize>() as u64;
+    limits.check_working_memory((pixels as u64 * 2).saturating_add(scratch))?;
     let mut out: Vec<u16> = alloc_zeroed(alloc_pref, true, pixels)?;
 
     match hdr.raw_type {
@@ -1793,7 +1831,8 @@ mod tests {
         stream.resize(32 + 64, 0xFF);
 
         let pulse = how_far::StopOnly::new(AlwaysCancel);
-        let err = decode_fuji_is(&stream, 18, 6, AllocPref::Fallible, &pulse);
+        let limits = DecodeLimits::default().with_alloc_pref(AllocPref::Fallible);
+        let err = decode_fuji_is(&stream, 18, 6, &limits, &pulse);
         assert!(err.is_err());
     }
 }

@@ -9,6 +9,7 @@
 //!   white balance & specular white level, and physical optical-black border measurement
 //!   for bodies whose `ColorData` omits explicit black levels.
 
+use alloc::borrow::Cow;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -20,10 +21,10 @@ use crate::dng::{
 use crate::error::{AllocPref, LimitKind, ParseError, Result, alloc_zeroed};
 use crate::limits::DecodeLimits;
 use crate::ljpeg::{LjpegHeader, decode_ljpeg, parse_ljpeg_header};
-use crate::makernote::{CanonMakerNote, parse_canon_makernote};
+use crate::makernote::{CanonMakerNote, parse_canon_makernote_result};
 use crate::tags;
 use crate::tiff::{Ifd, TiffFile, parse_classic_ifd_at};
-use crate::xmp::extract_xmp;
+use crate::xmp::extract_xmp_checked;
 
 /// Parsed CR2 RAW IFD descriptor.
 struct Cr2RawLocation {
@@ -40,6 +41,7 @@ struct Cr2RawLocation {
 /// Probe Canon CR2 metadata in O(header) without decoding any LJPEG entropy data.
 pub fn probe_cr2(data: &[u8], limits: &DecodeLimits) -> Result<RawMetadata> {
     let tiff = TiffFile::parse(data, limits)?;
+    let limits = &tiff.decode_limits(data, limits, 34 * 1024)?;
     let (meta, _, _) = build_cr2_metadata(data, &tiff, limits)?;
     Ok(meta)
 }
@@ -52,7 +54,9 @@ pub fn decode_cr2(
 ) -> Result<RawImage> {
     pulse.check().map_err(|r| at!(ParseError::from(r)))?;
     let tiff = TiffFile::parse(data, limits)?;
+    let limits = &tiff.decode_limits(data, limits, 34 * 1024)?;
     let (mut meta, loc, mk) = build_cr2_metadata(data, &tiff, limits)?;
+    let limits = &limits.after_reserving(meta.xmp_bytes())?;
 
     if meta.sensor_layout == SensorLayout::LinearRaw {
         return Err(at!(ParseError::UnsupportedFeature(
@@ -76,7 +80,11 @@ pub fn decode_cr2(
         .min(limits.max_memory_bytes() / 2)
         .min(usize::MAX as u64) as usize;
     let working = if loc.is_sraw { 8 } else { 4 };
-    limits.check_working_memory(sensor_samples.saturating_mul(working))?;
+    limits.check_working_memory(
+        sensor_samples
+            .saturating_mul(working)
+            .saturating_add(crate::ljpeg::HEADER_HEAP_BYTES),
+    )?;
 
     let lj = decode_ljpeg(
         strip,
@@ -126,17 +134,26 @@ pub fn decode_cr2(
     }
 }
 
-fn find_cr2_raw_ifd(data: &[u8], tiff: &TiffFile, limits: &DecodeLimits) -> Result<Ifd> {
+fn find_cr2_raw_ifd<'a>(
+    data: &[u8],
+    tiff: &'a TiffFile,
+    limits: &DecodeLimits,
+) -> Result<Cow<'a, Ifd>> {
     let bo = tiff.byte_order();
     // Standard CR2 header stores IFD3 (RAW IFD) offset in bytes 12..16
     if data.len() >= 16 && &data[8..12] == b"CR\x02\x00" {
         let raw_ifd_off = u32::from_le_bytes([data[12], data[13], data[14], data[15]]) as u64;
-        if raw_ifd_off > 0
-            && (raw_ifd_off as usize) < data.len()
-            && let Ok(ifd) = parse_classic_ifd_at(data, raw_ifd_off, bo, limits)
-            && ifd.entry(tags::STRIP_OFFSETS).is_some()
-        {
-            return Ok(ifd);
+        if raw_ifd_off > 0 && (raw_ifd_off as usize) < data.len() {
+            if let Some(ifd) = tiff.ifds().iter().find(|ifd| ifd.offset() == raw_ifd_off)
+                && ifd.entry(tags::STRIP_OFFSETS).is_some()
+            {
+                return Ok(Cow::Borrowed(ifd));
+            }
+            match parse_classic_ifd_at(data, raw_ifd_off, bo, limits) {
+                Ok(ifd) if ifd.entry(tags::STRIP_OFFSETS).is_some() => return Ok(Cow::Owned(ifd)),
+                Err(error) if error.error().is_allocation_error() => return Err(error),
+                _ => {}
+            }
         }
     }
 
@@ -145,7 +162,7 @@ fn find_cr2_raw_ifd(data: &[u8], tiff: &TiffFile, limits: &DecodeLimits) -> Resu
         if ifd.entry(tags::STRIP_OFFSETS).is_some()
             && (ifd.entry(tags::CR2_SLICE).is_some() || ifd.entry(tags::CR2_RAW_IFD_FLAG).is_some())
         {
-            return Ok(ifd.clone());
+            return Ok(Cow::Borrowed(ifd));
         }
     }
 
@@ -162,6 +179,10 @@ fn build_cr2_metadata(
     let bo = tiff.byte_order();
     let ifd0 = tiff.ifd0();
     let raw_ifd = find_cr2_raw_ifd(data, tiff, limits)?;
+    let limits = &limits.after_reserving(match &raw_ifd {
+        Cow::Borrowed(_) => 0,
+        Cow::Owned(ifd) => ifd.heap_bytes(),
+    })?;
 
     let strip_off_u64 = raw_ifd
         .u64_val(data, bo, tags::STRIP_OFFSETS)
@@ -255,7 +276,7 @@ fn build_cr2_metadata(
         .unwrap_or_default();
     let orientation = ifd0.u16_val(data, bo, tags::ORIENTATION).unwrap_or(1);
 
-    let mk = parse_canon_makernote(data, tiff, limits);
+    let mk = parse_canon_makernote_result(data, tiff, limits).transpose()?;
 
     // ActiveArea from Canon SensorInfo (0x00E0) when valid and aligned within sensor bounds
     let active_area = mk
@@ -340,7 +361,7 @@ fn build_cr2_metadata(
         opcode_list_1: Vec::new(),
         opcode_list_2: Vec::new(),
         opcode_list_3: Vec::new(),
-        xmp: extract_xmp(data),
+        xmp: extract_xmp_checked(data, limits)?,
         is_tiled: false,
         tile_width: width_u32,
         tile_height: height_u32,

@@ -7,6 +7,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use crate::dng::{CfaPattern, Mat3};
+use crate::error::Result;
 use crate::limits::DecodeLimits;
 use crate::tags;
 use crate::tiff::{ByteOrder, TiffFile, parse_classic_ifd_at};
@@ -39,9 +40,24 @@ pub fn parse_canon_makernote(
     tiff: &TiffFile,
     limits: &DecodeLimits,
 ) -> Option<CanonMakerNote> {
+    parse_canon_makernote_result(data, tiff, limits)
+        .transpose()
+        .ok()
+        .flatten()
+}
+
+pub(crate) fn parse_canon_makernote_result(
+    data: &[u8],
+    tiff: &TiffFile,
+    limits: &DecodeLimits,
+) -> Option<Result<CanonMakerNote>> {
     let (mk_off, _mk_len) = tiff.makernote_range(data)?;
     let bo = tiff.byte_order();
-    let ifd = parse_classic_ifd_at(data, mk_off as u64, bo, limits).ok()?;
+    let ifd = match parse_classic_ifd_at(data, mk_off as u64, bo, limits) {
+        Ok(ifd) => ifd,
+        Err(error) if error.error().is_allocation_error() => return Some(Err(error)),
+        Err(_) => return None,
+    };
 
     let mut out = CanonMakerNote::default();
 
@@ -131,7 +147,7 @@ pub fn parse_canon_makernote(
         }
     }
 
-    Some(out)
+    Some(Ok(out))
 }
 
 /// Parsed fields from a Pentax EXIF MakerNote (`0x927C`).
@@ -158,6 +174,17 @@ pub fn parse_pentax_makernote(
     tiff: &TiffFile,
     limits: &DecodeLimits,
 ) -> Option<PentaxMakerNote> {
+    parse_pentax_makernote_result(data, tiff, limits)
+        .transpose()
+        .ok()
+        .flatten()
+}
+
+pub(crate) fn parse_pentax_makernote_result(
+    data: &[u8],
+    tiff: &TiffFile,
+    limits: &DecodeLimits,
+) -> Option<Result<PentaxMakerNote>> {
     let (mk_off, mk_len) = tiff.makernote_range(data)?;
     let mk_slice = data.get(mk_off..mk_off + mk_len)?;
 
@@ -182,7 +209,11 @@ pub fn parse_pentax_makernote(
         return None;
     };
 
-    let ifd = parse_classic_ifd_at(base_slice, ifd_off, bo, limits).ok()?;
+    let ifd = match parse_classic_ifd_at(base_slice, ifd_off, bo, limits) {
+        Ok(ifd) => ifd,
+        Err(error) if error.error().is_allocation_error() => return Some(Err(error)),
+        Err(_) => return None,
+    };
     let mut out = PentaxMakerNote::default();
 
     let border = ifd.u64_vec(base_slice, bo, tags::PENTAX_MK_RAW_BORDER, 4);
@@ -209,6 +240,11 @@ pub fn parse_pentax_makernote(
         && let Some(raw) = e.raw_bytes(base_slice, bo)
         && !raw.is_empty()
     {
+        if let Err(error) =
+            limits.check_working_memory(ifd.heap_bytes().saturating_add(raw.len() as u64))
+        {
+            return Some(Err(error));
+        }
         out.huffman_table = Some(raw.to_vec());
     }
 
@@ -218,7 +254,7 @@ pub fn parse_pentax_makernote(
         out.white_level = Some(wl as f64);
     }
 
-    Some(out)
+    Some(Ok(out))
 }
 
 /// Parsed fields from a Leaf `.mos` `PKTS` metadata block (tag `0x8606`).
@@ -409,10 +445,19 @@ pub fn parse_nikon_makernote(
     tiff: &TiffFile,
     limits: &DecodeLimits,
 ) -> Option<NikonMakerNote> {
+    parse_nikon_makernote_checked(data, tiff, limits)
+        .ok()
+        .flatten()
+}
+
+fn nikon_makernote_location<'a>(
+    data: &'a [u8],
+    tiff: &TiffFile,
+) -> Option<(&'a [u8], u64, ByteOrder)> {
     let (mk_off, mk_len) = tiff.makernote_range(data)?;
     let mk_slice = data.get(mk_off..mk_off + mk_len)?;
 
-    let (base_slice, ifd_off, bo) = if mk_slice.len() >= 18 && &mk_slice[..6] == b"Nikon\0" {
+    if mk_slice.len() >= 18 && &mk_slice[..6] == b"Nikon\0" {
         let base = &mk_slice[10..];
         let bo = match &base[..2] {
             b"MM" => ByteOrder::BigEndian,
@@ -430,12 +475,25 @@ pub fn parse_nikon_makernote(
             ByteOrder::BigEndian => u32::from_be_bytes([base[4], base[5], base[6], base[7]]),
             ByteOrder::LittleEndian => u32::from_le_bytes([base[4], base[5], base[6], base[7]]),
         };
-        (base, u64::from(first_ifd), bo)
+        Some((base, u64::from(first_ifd), bo))
     } else {
-        (data, mk_off as u64, tiff.byte_order())
-    };
+        Some((data, mk_off as u64, tiff.byte_order()))
+    }
+}
 
-    let ifd = parse_classic_ifd_at(base_slice, ifd_off, bo, limits).ok()?;
+pub(crate) fn parse_nikon_makernote_checked(
+    data: &[u8],
+    tiff: &TiffFile,
+    limits: &DecodeLimits,
+) -> Result<Option<NikonMakerNote>> {
+    let Some((base_slice, ifd_off, bo)) = nikon_makernote_location(data, tiff) else {
+        return Ok(None);
+    };
+    let ifd = match parse_classic_ifd_at(base_slice, ifd_off, bo, limits) {
+        Ok(ifd) => ifd,
+        Err(error) if error.error().is_allocation_error() => return Err(error),
+        Err(_) => return Ok(None),
+    };
 
     // Tag 0x000C: WB_RBLevels = [R, B, G1, G2] (RATIONAL or SHORT)
     let mut wb_rb_levels = None;
@@ -485,21 +543,34 @@ pub fn parse_nikon_makernote(
         None
     };
 
-    let nef_compression = ifd.u16_val(base_slice, bo, tags::NIKON_MK_NEF_COMPRESSION);
+    // Z-series bodies put the compression byte after an eight-byte
+    // firmware identifier and two reserved bytes in MakerNote 0x0051.
+    let nef_compression = ifd
+        .bytes_val(base_slice, bo, tags::NIKON_MK_COMPRESSION_INFO)
+        .filter(|block| {
+            block
+                .get(..8)
+                .is_some_and(|version| version.iter().all(u8::is_ascii_digit))
+        })
+        .and_then(|block| block.get(10).copied())
+        .map(u16::from)
+        .or_else(|| ifd.u16_val(base_slice, bo, tags::NIKON_MK_NEF_COMPRESSION));
 
     let linearization_table = ifd
         .bytes_val(base_slice, bo, tags::NIKON_MK_LINEARIZATION_TABLE)
-        .filter(|b| !b.is_empty())
-        .map(|b| b.to_vec());
+        .filter(|b| !b.is_empty());
+    if let Some(table) = linearization_table {
+        limits.check_working_memory(ifd.heap_bytes().saturating_add(table.len() as u64))?;
+    }
 
-    Some(NikonMakerNote {
+    Ok(Some(NikonMakerNote {
         byte_order: bo,
         wb_rb_levels,
         black_level,
         crop_hi_speed,
         nef_compression,
-        linearization_table,
-    })
+        linearization_table: linearization_table.map(<[u8]>::to_vec),
+    }))
 }
 
 /// Parsed Minolta/Sony ARW 1.0 MRW (`\0MRI`) metadata block (used by DSLR-A100).
@@ -569,6 +640,17 @@ pub fn parse_sony_metadata(
     tiff: &TiffFile,
     limits: &DecodeLimits,
 ) -> Option<SonyMetadata> {
+    parse_sony_metadata_result(data, tiff, limits)
+        .transpose()
+        .ok()
+        .flatten()
+}
+
+pub(crate) fn parse_sony_metadata_result(
+    data: &[u8],
+    tiff: &TiffFile,
+    limits: &DecodeLimits,
+) -> Option<Result<SonyMetadata>> {
     let bo = tiff.byte_order();
     let priv_bytes = tiff.ifd0().bytes_val(data, bo, tags::DNG_PRIVATE_DATA)?;
     if priv_bytes.len() < 4 {
@@ -633,15 +715,19 @@ pub fn parse_sony_metadata(
             pos = body_end;
         }
         if saw_prd {
-            return Some(SonyMetadata {
+            return Some(Ok(SonyMetadata {
                 mrw: Some(mrw),
                 sr2: None,
-            });
+            }));
         }
     }
 
     // Variant 2: ARW 2.x / 4.0 SR2SubIFD header at `priv_off`
-    let hdr_ifd = parse_classic_ifd_at(data, priv_off as u64, bo, limits).ok()?;
+    let hdr_ifd = match parse_classic_ifd_at(data, priv_off as u64, bo, limits) {
+        Ok(ifd) => ifd,
+        Err(error) if error.error().is_allocation_error() => return Some(Err(error)),
+        Err(_) => return None,
+    };
     let soff = usize::try_from(hdr_ifd.u64_val(data, bo, tags::SONY_SR2_SUB_IFD_OFFSET)?).ok()?;
     let slen = usize::try_from(hdr_ifd.u64_val(data, bo, tags::SONY_SR2_SUB_IFD_LENGTH)?).ok()?;
     let key_bytes = hdr_ifd.bytes_val(data, bo, tags::SONY_SR2_SUB_IFD_KEY)?;
@@ -654,14 +740,19 @@ pub fn parse_sony_metadata(
     }
     let key = u32::from_le_bytes([key_bytes[0], key_bytes[1], key_bytes[2], key_bytes[3]]);
 
+    if let Err(error) =
+        limits.check_working_memory(hdr_ifd.heap_bytes().saturating_add(slen as u64))
+    {
+        return Some(Err(error));
+    }
     let mut dec = data[soff..send].to_vec();
     sony_decrypt_in_place(&mut dec, key);
 
     let sr2 = parse_decrypted_sr2_ifd(&dec, soff, bo, limits)?;
-    Some(SonyMetadata {
+    Some(Ok(SonyMetadata {
         mrw: None,
         sr2: Some(sr2),
-    })
+    }))
 }
 
 /// Parse a decrypted `SR2SubIFD` buffer (whose file base offset was `base_off`) without copying the full file.
@@ -838,6 +929,17 @@ pub fn parse_olympus_makernote(
     tiff: &TiffFile,
     limits: &DecodeLimits,
 ) -> Option<OlympusMakerNote> {
+    parse_olympus_makernote_result(data, tiff, limits)
+        .transpose()
+        .ok()
+        .flatten()
+}
+
+pub(crate) fn parse_olympus_makernote_result(
+    data: &[u8],
+    tiff: &TiffFile,
+    limits: &DecodeLimits,
+) -> Option<Result<OlympusMakerNote>> {
     let (mk_off, mk_len) = tiff.makernote_range(data)?;
     let mk_slice = data.get(mk_off..mk_off + mk_len)?;
 
@@ -854,7 +956,11 @@ pub fn parse_olympus_makernote(
             return None;
         };
 
-    let mk_ifd = parse_classic_ifd_at(base_slice, ifd_off, bo, limits).ok()?;
+    let mk_ifd = match parse_classic_ifd_at(base_slice, ifd_off, bo, limits) {
+        Ok(ifd) => ifd,
+        Err(error) if error.error().is_allocation_error() => return Some(Err(error)),
+        Err(_) => return None,
+    };
     let mut out = OlympusMakerNote::default();
 
     let parse_srgb_matrix = |ifd: &crate::tiff::Ifd, tag: u16| -> Option<Mat3> {
@@ -879,9 +985,18 @@ pub fn parse_olympus_makernote(
     };
 
     if is_modern {
-        if let Some(ip_off) = mk_ifd.u64_val(base_slice, bo, tags::OLYMPUS_MK_IMAGE_PROCESSING_IFD)
-            && let Ok(ip_ifd) = parse_classic_ifd_at(base_slice, ip_off, bo, limits)
-        {
+        let ip_ifd = match mk_ifd.u64_val(base_slice, bo, tags::OLYMPUS_MK_IMAGE_PROCESSING_IFD) {
+            Some(ip_off) => {
+                let available = limits.after_reserving(mk_ifd.heap_bytes()).ok()?;
+                match parse_classic_ifd_at(base_slice, ip_off, bo, &available) {
+                    Ok(ifd) => Some(ifd),
+                    Err(error) if error.error().is_allocation_error() => return Some(Err(error)),
+                    Err(_) => None,
+                }
+            }
+            None => None,
+        };
+        if let Some(ip_ifd) = ip_ifd {
             let wb = ip_ifd.u64_vec(base_slice, bo, tags::OLYMPUS_IP_WB_RB_LEVELS, 4);
             if wb.len() >= 2 && wb[0] > 0 && wb[1] > 0 {
                 let g1 = wb.get(2).copied().filter(|&v| v > 0).unwrap_or(256);
@@ -963,7 +1078,7 @@ pub fn parse_olympus_makernote(
         }
     }
 
-    Some(out)
+    Some(Ok(out))
 }
 
 #[cfg(test)]

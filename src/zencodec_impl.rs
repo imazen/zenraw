@@ -95,7 +95,7 @@ fn detect_format(data: &[u8]) -> ImageFormat {
     }
 }
 
-fn build_image_info(data: &[u8], raw_info: &RawInfo) -> ImageInfo {
+fn build_image_info(data: &[u8], raw_info: RawInfo, available: u64) -> crate::Result<ImageInfo> {
     let format = detect_format(data);
     let orientation = Orientation::from_exif(raw_info.orientation() as u8).unwrap_or_default();
 
@@ -107,9 +107,26 @@ fn build_image_info(data: &[u8], raw_info: &RawInfo) -> ImageInfo {
         info = info.with_bit_depth(bd);
     }
     if let Some(xmp) = raw_info.xmp() {
-        info = info.with_xmp(xmp.as_bytes().to_vec());
+        let bytes = raw_info
+            .heap_bytes()
+            .saturating_add(xmp.len() as u64)
+            .saturating_add(32);
+        if bytes > available {
+            return Err(at!(RawError::LimitExceeded(
+                RawLimitKind::Memory,
+                alloc::format!("RAW metadata conversion needs {bytes} bytes, limit is {available}")
+            )));
+        }
+        info = info.with_xmp(xmp.as_bytes());
     }
-    info
+    Ok(info)
+}
+
+fn xmp_bytes(info: &ImageInfo) -> u64 {
+    info.embedded_metadata
+        .xmp
+        .as_ref()
+        .map_or(0, |xmp| xmp.len() as u64 + 32)
 }
 
 fn hint_bakes(hint: OrientationHint) -> bool {
@@ -288,11 +305,12 @@ impl RawDecodeJob {
     fn probe_raw_info(
         &self,
         data: &[u8],
+        limits: &DecodeLimits,
         pulse: &dyn how_far::Pulse,
     ) -> Result<RawInfo, At<CodecError>> {
         let info = crate::probe_inner(
             data,
-            &self.effective_parse_limits(),
+            limits,
             self.config.develop_config().apply_crop(),
             pulse,
         )
@@ -367,8 +385,16 @@ impl<'a> zencodec::decode::DecodeJob<'a> for RawDecodeJob {
         {
             return Ok(info.clone());
         }
-        let info = self.probe_raw_info(data, &obs)?;
-        let info = report_probe_for_hint(build_image_info(data, &info), self.orientation);
+        let limits = self.effective_parse_limits();
+        let retained = if self.reserves_input {
+            data.len() as u64
+        } else {
+            0
+        };
+        let available = limits.max_memory_bytes().saturating_sub(retained);
+        let info = self.probe_raw_info(data, &limits.with_max_memory_bytes(available), &obs)?;
+        let info = build_image_info(data, info, available).map_err(wrap_err)?;
+        let info = report_probe_for_hint(info, self.orientation);
         if let Some(cache) = &self.incremental_probe {
             let _ = cache.set(info.clone());
         }
@@ -378,8 +404,7 @@ impl<'a> zencodec::decode::DecodeJob<'a> for RawDecodeJob {
     fn output_info(&self, data: &[u8]) -> Result<OutputInfo, Self::Error> {
         let obs = observation(self.pulse.as_ref(), None);
         enough::Stop::check(&obs).map_err(|r| wrap_err(at!(RawError::from(r))))?;
-        let raw_info = self.probe_raw_info(data, &obs)?;
-        let info = build_image_info(data, &raw_info);
+        let raw_info = self.probe_raw_info(data, &self.effective_parse_limits(), &obs)?;
 
         let fmt = self
             .config
@@ -387,11 +412,13 @@ impl<'a> zencodec::decode::DecodeJob<'a> for RawDecodeJob {
             .output()
             .pixel_format(self.config.develop_config().target());
         let resolved = if hint_bakes(self.orientation) {
-            resolve_orientation(self.orientation, info.orientation)
+            let intrinsic =
+                Orientation::from_exif(raw_info.orientation() as u8).unwrap_or_default();
+            resolve_orientation(self.orientation, intrinsic)
         } else {
             Orientation::Identity
         };
-        let (ow, oh) = resolved.output_dimensions(info.width, info.height);
+        let (ow, oh) = resolved.output_dimensions(raw_info.width(), raw_info.height());
         Ok(OutputInfo::full_decode(ow, oh, fmt).with_orientation_applied(resolved))
     }
 
@@ -405,26 +432,26 @@ impl<'a> zencodec::decode::DecodeJob<'a> for RawDecodeJob {
             .map_err(|e| wrap_err(at!(wrap_limit(e))))?;
 
         let out_mode = preferred_output(self.config.develop_config().output(), preferred);
-        let mut native_limits = self.effective_parse_limits();
-        if self.reserves_input || matches!(data, Cow::Owned(_)) {
-            let remaining = native_limits
-                .max_memory_bytes()
-                .saturating_sub(data.len() as u64);
-            native_limits = native_limits.with_max_memory_bytes(remaining);
-        }
-        let config = self
-            .config
-            .clone()
-            .with_output(out_mode)
-            .with_limits(native_limits)
-            .with_orientation(false);
+        let native_limits = self.effective_parse_limits();
+        let input_bytes = match &data {
+            Cow::Owned(data) => data.capacity() as u64,
+            Cow::Borrowed(data) if self.reserves_input => data.len() as u64,
+            Cow::Borrowed(_) => 0,
+        };
+        let cached = self
+            .incremental_probe
+            .as_ref()
+            .and_then(|cache| cache.get());
+        let retained = input_bytes.saturating_add(cached.map_or(0, xmp_bytes));
+        let remaining = native_limits.max_memory_bytes().saturating_sub(retained);
+        let native_limits = native_limits.with_max_memory_bytes(remaining);
 
         let obs = observation(self.pulse.as_ref(), None);
         enough::Stop::check(&obs).map_err(|r| wrap_err(at!(RawError::from(r))))?;
-        let info = self.probe_raw_info(&data, &obs)?;
+        let info = self.probe_raw_info(&data, &native_limits, &obs)?;
 
         let bpp = out_mode
-            .pixel_format(config.develop_config().target())
+            .pixel_format(self.config.develop_config().target())
             .bytes_per_pixel() as u64;
         let est_bytes = u64::from(info.width())
             .saturating_mul(u64::from(info.height()))
@@ -434,6 +461,11 @@ impl<'a> zencodec::decode::DecodeJob<'a> for RawDecodeJob {
             .map_err(|e| wrap_err(at!(wrap_limit(e))))?;
 
         drop(obs);
+        let config = self
+            .config
+            .with_output(out_mode)
+            .with_limits(native_limits)
+            .with_orientation(false);
         Ok(RawDecoder {
             data,
             config,
@@ -522,12 +554,14 @@ impl RawIncremental {
             .pixel_format(job.config.develop_config().target())
             .bytes_per_pixel() as u64;
         let probe_job = RawDecodeJob {
-            config: job.config.clone(),
+            config: RawDecodeConfig::new()
+                .with_limits(job.config.limits().clone())
+                .with_crop(job.config.develop_config().apply_crop()),
             pulse: job.pulse.clone(),
             limits: job.limits,
             orientation: job.orientation,
             incremental_probe: job.incremental_probe.clone(),
-            reserves_input: false,
+            reserves_input: true,
         };
         let effective = job.effective_parse_limits();
         let admission = job
@@ -612,7 +646,7 @@ impl IncrementalDecode for RawIncremental {
                         .limits
                         .check_memory(bytes)
                         .map_err(|e| StepError::Codec(wrap_err(at!(wrap_limit(e)))))?;
-                    self.estimated_output = bytes;
+                    self.estimated_output = bytes.saturating_add(xmp_bytes(&info));
                     self.admit_size(input.total_len.unwrap_or(input.end()))
                         .map_err(StepError::Codec)?;
                 }
@@ -738,17 +772,18 @@ impl RawDecoder<'_> {
             let output =
                 progress.run(|pulse| crate::decode(&self.data, &self.config, Some(pulse)))?;
             let (buf, raw_info) = output.into_parts();
-            let info = build_image_info(&self.data, &raw_info);
+            let output_bytes = u64::from(buf.width())
+                .saturating_mul(u64::from(buf.height()))
+                .saturating_mul(buf.format().bytes_per_pixel() as u64);
+            let max = self.config.limits().max_memory_bytes();
+            let info = build_image_info(&self.data, raw_info, max.saturating_sub(output_bytes))?;
             let decoded = DecodeOutput::new(buf, info);
             if hint_bakes(self.orientation) {
                 let applied = resolve_orientation(self.orientation, decoded.info().orientation);
                 if !applied.is_identity() {
-                    let pix = decoded.pixels();
-                    let oriented = u64::from(pix.width())
-                        .saturating_mul(u64::from(pix.height()))
-                        .saturating_mul(pix.format().bytes_per_pixel() as u64)
-                        .saturating_mul(2);
-                    let max = self.config.limits().max_memory_bytes();
+                    let oriented = output_bytes
+                        .saturating_mul(2)
+                        .saturating_add(xmp_bytes(decoded.info()));
                     if oriented > max {
                         return Err(at!(RawError::LimitExceeded(
                             RawLimitKind::Memory,

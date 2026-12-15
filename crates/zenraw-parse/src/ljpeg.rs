@@ -16,6 +16,10 @@ use whereat::at;
 
 use crate::error::{AllocPref, ParseError, Result, alloc_zeroed};
 
+// Four retained sets of Huffman symbols plus a replacement, the component
+// metadata and small vectors for up to four subsampled planes and scan entries.
+pub(crate) const HEADER_HEAP_BYTES: u64 = 2048;
+
 /// Fast lookup table width in bits (10 bits = 1024 entries × 2 bytes = 2 KiB per table).
 const FAST_BITS: u32 = 10;
 const FAST_SIZE: usize = 1 << FAST_BITS;

@@ -16,9 +16,9 @@ The 0.4 candidate uses native Rust RAW parsers, a development pipeline, and a ze
 | Floating-point DNG | Qualify real files and bit-exact floating-point samples. [#48](https://github.com/imazen/zenraw/issues/48) |
 | DNG Deflate | Qualify real sensor rows with the horizontal and floating-point predictors. [#49](https://github.com/imazen/zenraw/issues/49) |
 | Canon CR2 sRAW and mRAW | Verify camera RGB samples and slice handling in both subsampling layouts. [#50](https://github.com/imazen/zenraw/issues/50) |
-| Nikon NRW and HE* | Add independent witnesses for these variants. [#51](https://github.com/imazen/zenraw/issues/51) |
-| Sony SRF and SR2 | Qualify real samples independently of the ARW corpus. [#52](https://github.com/imazen/zenraw/issues/52) |
-| Fujifilm compressed Bayer RAF | Verify a real compressed Bayer stream and its CFA layout. [#53](https://github.com/imazen/zenraw/issues/53) |
+| Nikon NRW and HE* | The decoder recognizes and refuses these variants. Qualify both sensor paths against independent samples. [#51](https://github.com/imazen/zenraw/issues/51) |
+| Sony SRF and SR2 | The decoder recognizes the legacy models and refuses their RAW files. Qualify their sensor samples independently of the ARW corpus. [#52](https://github.com/imazen/zenraw/issues/52) |
+| Fujifilm compressed Bayer RAF | The decoder refuses Bayer IS streams. Qualify decoded samples and CFA layout against an independent reader. [#53](https://github.com/imazen/zenraw/issues/53) |
 | Additional TIFF-EP camera formats | Qualify each format and compression beyond the Leaf Aptus MOS witness. [#54](https://github.com/imazen/zenraw/issues/54) |
 
 ## Later work

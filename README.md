@@ -109,7 +109,7 @@ The pure-Rust parsers in [`zenraw-parse`](https://github.com/imazen/zenraw/tree/
 
 - Native `probe`, `parse_raw` and `decode` accept `Option<&dyn how_far::Pulse>`. Pass `None` or adapt an `enough::Stop` with `how_far::StopOnly::borrowed(&stop)`. Codec jobs accept a shared pulse. The `how-far-really` test applies a 20 ms checkpoint budget to its 1 MP Bayer and X-Trans fixtures.
 - **Location-traced errors (`whereat`):** Fallible calls return `Result<T, whereat::At<RawError>>`. `RawError` is `#[non_exhaustive]`, implements `enough::AsStopReason`, and (with `zencodec`) maps to `zencodec::ErrorCategory` via `At<zencodec::CodecError>`.
-- `DecodeLimits` / `RawDecodeConfig` cap input bytes, image dimensions, pixels (default 200 MP) and IFD depth/count. The 1 GiB default budget checks the combined live image buffers during parsing, development and output orientation. Incremental decoding also reserves memory for the retained input. Metadata and dependency allocations can contribute additional process memory. Large sensor and RGB buffers use fallible allocation by default.
+- `DecodeLimits` / `RawDecodeConfig` cap input bytes, image dimensions, pixels (default 200 MP) and IFD depth/count. The 1 GiB default budget covers live TIFF directories, copied metadata, codec scratch, sensor and development buffers, and output orientation. The zencodec adapter counts owned input and incremental input windows. Borrowed input, caller-owned buffers and process overhead are outside the budget. Large sensor and RGB buffers use fallible allocation by default.
 
 ```rust,no_run
 use zenraw::{decode, RawDecodeConfig, RawError, RawLimitKind};

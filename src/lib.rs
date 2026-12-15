@@ -63,7 +63,7 @@ pub use zenraw_parse::{
 
 use alloc::string::String;
 use alloc::vec::Vec;
-use whereat::{ResultAtExt, at_crate};
+use whereat::{ResultAtExt, at, at_crate};
 use zenpixels::PixelBuf;
 
 /// Configuration for high-level [`decode()`] (private fields + builders).
@@ -232,7 +232,16 @@ pub struct RawInfo {
 }
 
 impl RawInfo {
-    pub(crate) fn from_metadata(meta: &RawMetadata, apply_crop: bool, apply_orient: bool) -> Self {
+    #[cfg(feature = "zencodec")]
+    fn heap_bytes(&self) -> u64 {
+        self.cfa_pattern.capacity() as u64
+            + self.make.capacity() as u64
+            + self.model.capacity() as u64
+            + self.noise_profile.capacity() as u64 * 16
+            + self.xmp.as_ref().map_or(0, |s| s.capacity() as u64)
+    }
+
+    pub(crate) fn from_metadata(meta: RawMetadata, apply_crop: bool, apply_orient: bool) -> Self {
         let (mut w, mut h) = if apply_crop {
             meta.cropped_dimensions()
         } else {
@@ -258,12 +267,12 @@ impl RawInfo {
             sensor_layout: meta.sensor_layout,
             orientation: orient,
             bit_depth: u8::try_from(meta.bits_per_sample).ok(),
-            make: meta.make.clone(),
-            model: meta.model.clone(),
+            make: meta.make,
+            model: meta.model,
             is_dng: meta.dng_version.is_some(),
             baseline_exposure: meta.color_profile.baseline_exposure,
-            noise_profile: meta.color_profile.noise_profile.clone(),
-            xmp: meta.xmp.clone(),
+            noise_profile: meta.color_profile.noise_profile,
+            xmp: meta.xmp,
         }
     }
 
@@ -391,7 +400,7 @@ pub fn probe_with_limits(
         let meta =
             at_crate!(zenraw_parse::probe(data, limits, Some(p))).map_err_at(RawError::from)?;
         p.advance(1);
-        Ok(RawInfo::from_metadata(&meta, true, false))
+        Ok(RawInfo::from_metadata(meta, true, false))
     });
     seq.complete(res)
 }
@@ -440,6 +449,20 @@ pub fn decode_with_db(
             spec.apply_missing_metadata(&mut raw.metadata);
         }
         if let Some(ref dcp) = config.dcp {
+            let sensor_bytes = match &raw.data {
+                RawData::U16(samples) => samples.capacity() as u64 * 2,
+                RawData::F32(samples) => samples.capacity() as u64 * 4,
+                _ => u64::MAX,
+            };
+            let bytes = sensor_bytes
+                .saturating_add(raw.metadata.heap_bytes())
+                .saturating_add(dcp.color_profile.heap_bytes());
+            if bytes > config.limits.max_memory_bytes() {
+                return Err(at!(RawError::LimitExceeded(
+                    RawLimitKind::Memory,
+                    alloc::format!("RAW camera profile application needs {bytes} bytes")
+                )));
+            }
             dcp.apply_to(&mut raw.metadata.color_profile);
         }
         Ok(raw)
@@ -454,7 +477,7 @@ pub fn decode_with_db(
         let out = at_crate!(zenraw_develop::develop(&raw, &config.develop, Some(p)))
             .map_err_at(RawError::from)?;
         let info = RawInfo::from_metadata(
-            &raw.metadata,
+            raw.metadata,
             config.develop.apply_crop(),
             out.orientation_applied,
         );
@@ -475,5 +498,5 @@ pub(crate) fn probe_inner(
 ) -> Result<RawInfo> {
     let meta =
         at_crate!(zenraw_parse::probe(data, limits, Some(pulse))).map_err_at(RawError::from)?;
-    Ok(RawInfo::from_metadata(&meta, apply_crop, false))
+    Ok(RawInfo::from_metadata(meta, apply_crop, false))
 }

@@ -16,10 +16,14 @@ use crate::opcodes::{OpcodeEntry, parse_opcode_list};
 use crate::tags;
 use crate::tiff::{ByteOrder, Ifd, TiffFile};
 use crate::unpack::{undo_horizontal_diff_u16, unpack_f32_row, unpack_u16_row};
-use crate::xmp::extract_xmp;
+use crate::xmp::{copy_xmp, extract_xmp_checked};
 
 /// 3×3 double-precision matrix in row-major order.
 pub type Mat3 = [[f64; 3]; 3];
+
+pub(crate) fn vec_bytes<T>(values: &Vec<T>) -> u64 {
+    values.capacity() as u64 * size_of::<T>() as u64
+}
 
 /// Color Filter Array (CFA) repeating tile description.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -270,7 +274,58 @@ pub struct RawMetadata {
     pub planar_configuration: u16,
 }
 
+impl DngColorProfile {
+    /// Bytes of heap storage retained by the color profile.
+    #[must_use]
+    pub fn heap_bytes(&self) -> u64 {
+        self.profile_name
+            .as_ref()
+            .map_or(0, |s| s.capacity() as u64)
+            + self.profile_tone_curve.as_ref().map_or(0, vec_bytes)
+            + [&self.hue_sat_map_1, &self.hue_sat_map_2, &self.look_table]
+                .into_iter()
+                .flatten()
+                .map(|table| vec_bytes(&table.data))
+                .sum::<u64>()
+            + self
+                .gain_table_map
+                .as_ref()
+                .map_or(0, ProfileGainTableMap::heap_bytes)
+            + vec_bytes(&self.noise_profile)
+    }
+}
+
 impl RawMetadata {
+    /// Bytes of heap storage retained by the parsed metadata.
+    #[must_use]
+    pub fn heap_bytes(&self) -> u64 {
+        let opcode_bytes = [
+            &self.opcode_list_1,
+            &self.opcode_list_2,
+            &self.opcode_list_3,
+        ]
+        .into_iter()
+        .map(|list| vec_bytes(list) + list.iter().map(OpcodeEntry::heap_bytes).sum::<u64>())
+        .sum::<u64>();
+        opcode_bytes
+            + self.color_profile.heap_bytes()
+            + self.xmp_bytes()
+            + self.make.capacity() as u64
+            + self.model.capacity() as u64
+            + self.unique_camera_model.capacity() as u64
+            + self.cfa.as_ref().map_or(0, |cfa| vec_bytes(&cfa.colors))
+            + vec_bytes(&self.masked_areas)
+            + vec_bytes(&self.black_level.levels)
+            + vec_bytes(&self.black_level.delta_h)
+            + vec_bytes(&self.black_level.delta_v)
+            + vec_bytes(&self.white_level)
+            + self.linearization_table.as_ref().map_or(0, vec_bytes)
+    }
+
+    pub(crate) fn xmp_bytes(&self) -> u64 {
+        self.xmp.as_ref().map_or(0, |s| s.capacity() as u64)
+    }
+
     /// Post-active-area and default-crop dimensions `(width, height)` before orientation.
     #[must_use]
     pub fn cropped_dimensions(&self) -> (u32, u32) {
@@ -317,6 +372,7 @@ pub struct RawImage {
 /// Probe DNG metadata without decompressing pixels.
 pub fn probe_dng(data: &[u8], limits: &DecodeLimits) -> Result<RawMetadata> {
     let tiff = TiffFile::parse(data, limits).at()?;
+    let limits = &tiff.decode_limits(data, limits, 512)?;
     let (raw_ifd, _) = select_raw_ifd(&tiff, data)?;
     extract_dng_metadata(&tiff, raw_ifd, data, limits)
 }
@@ -350,8 +406,10 @@ fn decode_dng_with_admission(
 ) -> Result<RawImage> {
     pulse.check().map_err(|r| at!(ParseError::from(r)))?;
     let tiff = TiffFile::parse(data, limits).at()?;
+    let limits = &tiff.decode_limits(data, limits, 512)?;
     let (raw_ifd, _) = select_raw_ifd(&tiff, data)?;
     let meta = extract_dng_metadata(&tiff, raw_ifd, data, limits)?;
+    let limits = &limits.after_reserving(meta.xmp_bytes())?;
     admit(&meta)?;
 
     pulse.check().map_err(|r| at!(ParseError::from(r)))?;
@@ -502,6 +560,7 @@ fn extract_dng_metadata(
             "unsupported SamplesPerPixel={spp}"
         ))));
     }
+    limits.check_image_allocation(width, height, u32::from(spp), 0)?;
     let bps_vec = raw.u64_vec(data, bo, tags::BITS_PER_SAMPLE, 4);
     let bits_per_sample = bps_vec
         .first()
@@ -900,10 +959,10 @@ fn extract_dng_metadata(
     }
 
     // XMP packet (tag 700 or byte scan)
-    let xmp = ifd0
-        .bytes_val(data, bo, tags::XMP)
-        .and_then(|b| core::str::from_utf8(b).ok().map(String::from))
-        .or_else(|| extract_xmp(data));
+    let xmp = match copy_xmp(ifd0.bytes_val(data, bo, tags::XMP), limits)? {
+        Some(xmp) => Some(xmp),
+        None => extract_xmp_checked(data, limits)?,
+    };
 
     Ok(RawMetadata {
         width,
@@ -973,7 +1032,9 @@ fn decode_dng_pixels(
     let row_samples = u64::from(meta.tile_width) * u64::from(meta.samples_per_pixel);
     let scratch = match meta.compression {
         tags::COMPRESSION_UNCOMPRESSED => row_samples.saturating_mul(8),
-        tags::COMPRESSION_JPEG => tile_samples.saturating_mul(8),
+        tags::COMPRESSION_JPEG => tile_samples
+            .saturating_mul(8)
+            .saturating_add(crate::ljpeg::HEADER_HEAP_BYTES),
         tags::COMPRESSION_DEFLATE | tags::COMPRESSION_OLD_DEFLATE => tile_samples
             .saturating_mul(u64::from(meta.bits_per_sample).div_ceil(8))
             .saturating_add(row_samples.saturating_mul(9))

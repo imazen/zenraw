@@ -4,6 +4,8 @@ use alloc::format;
 use alloc::string::String;
 use core::ops::Range;
 
+use crate::{DecodeLimits, Result};
+
 /// Locate the byte range of the first XMP packet (`<?xpacket ...?>` or `<x:xmpmeta>...</x:xmpmeta>`).
 #[must_use]
 pub fn extract_xmp_range(data: &[u8]) -> Option<Range<usize>> {
@@ -34,6 +36,18 @@ pub fn extract_xmp_range(data: &[u8]) -> Option<Range<usize>> {
 pub fn extract_xmp(data: &[u8]) -> Option<String> {
     let range = extract_xmp_range(data)?;
     core::str::from_utf8(&data[range]).ok().map(String::from)
+}
+
+pub(crate) fn copy_xmp(packet: Option<&[u8]>, limits: &DecodeLimits) -> Result<Option<String>> {
+    let Some(text) = packet.and_then(|bytes| core::str::from_utf8(bytes).ok()) else {
+        return Ok(None);
+    };
+    limits.check_working_memory(text.len() as u64)?;
+    Ok(Some(String::from(text)))
+}
+
+pub(crate) fn extract_xmp_checked(data: &[u8], limits: &DecodeLimits) -> Result<Option<String>> {
+    copy_xmp(extract_xmp_range(data).map(|range| &data[range]), limits)
 }
 
 /// Extract a simple XMP property value by namespace prefix and property name.

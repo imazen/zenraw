@@ -64,7 +64,7 @@ impl DecodeLimits {
         self
     }
 
-    /// Maximum size in bytes for a checked sensor allocation.
+    /// Maximum combined working memory in bytes, excluding borrowed input.
     #[must_use]
     pub fn with_max_memory_bytes(mut self, bytes: u64) -> Self {
         self.max_memory_bytes = bytes;
@@ -176,6 +176,14 @@ impl DecodeLimits {
             )));
         }
         Ok(())
+    }
+
+    /// Return the budget available while another allocation remains live.
+    pub(crate) fn after_reserving(&self, bytes: u64) -> Result<Self> {
+        self.check_working_memory(bytes)?;
+        Ok(self
+            .clone()
+            .with_max_memory_bytes(self.max_memory_bytes - bytes))
     }
 
     /// Validate dimensions, pixel count, and raw sample buffer byte size.

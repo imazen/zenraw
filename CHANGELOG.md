@@ -33,6 +33,7 @@ Complete pure-Rust rewrite into a 4-crate `#![forbid(unsafe_code)]`, `#![no_std]
   - Pure-Rust `#![no_std]` + `alloc` `zenraw::exif` (`read_metadata`, `extract_dng_preview`, `is_ampf`), `zenraw::xmp`, and hardened `zenraw::apple::extract_gain_map` (eliminating `kamadak-exif`).
   - Native `zenraw::inventory` walker on `zenmeta::ifd::walk` (`DecodeJob::inventory`), `zencodec` 0.2 `At<CodecError>` error envelope preserving `ErrorCategory` across `dyn` erasure, `estimate_decode_resources` for frame-buffer memory and serial decode time, and 0-LSB pixel parity across one-shot, `push_decoder`, and chunked `RawIncremental`.
   - Cooperative `how-far` cancellation with a 20 ms checkpoint test on 1 MP Bayer and X-Trans fixtures. The error types implement `enough::AsStopReason`.
+  - The 1 GiB default working-memory budget includes TIFF directories, copied metadata, codec scratch, and live sensor, RGB and output buffers. Nikon NRW, Nikon HE*, Sony SRF/SR2 and Fujifilm compressed Bayer RAF return typed unsupported errors.
   - **Performance vs 0.3.0 (same host):** 1.55×–2.38× faster end-to-end single-threaded decode on real CR2, NEF, ARW, ORF, RW2, and X-Trans RAF files, with ~78–192 total heap allocations and ~27.3 B/px peak heap (`heaptrack`).
   - **Fuzzing & portability:** 15 ASAN `libFuzzer` targets covering every parser, metadata extractor, and `inventory` (6.6M+ runs, 0 crashes/panics); verified on `wasm32-unknown-unknown` (+`simd128`), bare-metal `aarch64-unknown-none`, `thumbv7em-none-eabihf`, `i686`, and `s390x`.
 

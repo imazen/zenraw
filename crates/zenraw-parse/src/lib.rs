@@ -86,10 +86,8 @@ pub fn probe(
                 "Apple AMPF is a processed JPEG + HDR gain map, not a RAW sensor file".into()
             )));
         }
-        FileFormat::Cr3 => {
-            return Err(at!(ParseError::UnsupportedType(format!(
-                "{fmt} is not supported by zenraw (supported: DNG, CR2, NEF, ARW, PEF, RAF, RW2, ORF, TIFF-EP)"
-            ))));
+        FileFormat::Cr3 | FileFormat::Nrw | FileFormat::Srf | FileFormat::Sr2 => {
+            return Err(unsupported_format(fmt));
         }
         FileFormat::Jpeg | FileFormat::Unknown => {
             return Err(at!(ParseError::Malformed(format!(
@@ -126,11 +124,17 @@ pub fn decode(
         FileFormat::AppleAmpf => Err(at!(ParseError::UnsupportedType(
             "Apple AMPF is a processed JPEG + HDR gain map, not a RAW sensor file".into()
         ))),
-        FileFormat::Cr3 => Err(at!(ParseError::UnsupportedType(format!(
-            "{fmt} is not supported by zenraw (supported: DNG, CR2, NEF, ARW, PEF, RAF, RW2, ORF, TIFF-EP)"
-        )))),
+        FileFormat::Cr3 | FileFormat::Nrw | FileFormat::Srf | FileFormat::Sr2 => {
+            Err(unsupported_format(fmt))
+        }
         FileFormat::Jpeg | FileFormat::Unknown => Err(at!(ParseError::Malformed(format!(
             "input is not a recognized RAW/DNG format ({fmt})"
         )))),
     }
+}
+
+fn unsupported_format(fmt: FileFormat) -> whereat::At<ParseError> {
+    at!(ParseError::UnsupportedType(format!(
+        "{fmt} is not supported by zenraw"
+    )))
 }

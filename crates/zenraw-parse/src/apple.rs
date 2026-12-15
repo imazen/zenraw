@@ -28,6 +28,10 @@ pub struct ProfileGainTableMap {
 }
 
 impl ProfileGainTableMap {
+    pub(crate) fn heap_bytes(&self) -> u64 {
+        crate::dng::vec_bytes(&self.table)
+    }
+
     /// Parse a big-endian DNG 1.6 `ProfileGainTableMap` binary payload.
     pub fn parse(data: &[u8], alloc_pref: AllocPref) -> Result<Self> {
         // Header: 2*u32 + 4*f64 + 1*u32 + 5*f32 = 8 + 32 + 4 + 20 = 64 bytes

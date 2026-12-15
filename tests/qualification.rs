@@ -123,6 +123,106 @@ fn build_calibrated_dng(w: u32, h: u32, strip: &[u8], extra: Vec<Entry>) -> Vec<
     build_tiff(entries, strip, 0x0111)
 }
 
+#[test]
+fn legacy_tiff_raw_variants_refuse_before_vendor_decode() {
+    use zenraw_parse::ParseError;
+
+    for (make, model, format, name) in [
+        ("NIKON", "COOLPIX P330", FileFormat::Nrw, "Nikon NRW"),
+        ("SONY", "DSC-F828", FileFormat::Srf, "Sony SRF"),
+        ("SONY", "DSC-V3", FileFormat::Srf, "Sony SRF"),
+        ("SONY", "DSC-R1", FileFormat::Sr2, "Sony SR2"),
+    ] {
+        let data = build_tiff(
+            vec![
+                dng_builder::ascii(0x010F, make),
+                dng_builder::ascii(0x0110, model),
+                dng_builder::short(0x0106, if make == "NIKON" { 32803 } else { 2 }),
+            ],
+            &[],
+            0x0111,
+        );
+        let limits = DecodeLimits::default();
+        assert_eq!(zenraw_parse::classify(&data), format);
+        for error in [
+            zenraw_parse::probe(&data, &limits, None).unwrap_err(),
+            zenraw_parse::decode(&data, &limits, None).unwrap_err(),
+        ] {
+            assert!(
+                matches!(error.error(), ParseError::UnsupportedType(message) if message.contains(name)),
+                "{error}"
+            );
+        }
+    }
+}
+
+#[test]
+fn nikon_he_star_refuses_at_probe_and_decode() {
+    use zenraw_parse::ParseError;
+
+    let maker_note = build_tiff(
+        vec![undef_bytes(
+            0x0051,
+            b"01020501\0\0\x0e\0\0\0\0\0\x06\0\0\0\0\0\0\0",
+        )],
+        &[],
+        0x0111,
+    );
+    let data = build_tiff(
+        vec![
+            dng_builder::long(0x0100, 16),
+            dng_builder::long(0x0101, 16),
+            dng_builder::short(0x0103, 34718),
+            dng_builder::short(0x0106, 32803),
+            dng_builder::ascii(0x010F, "NIKON CORPORATION"),
+            dng_builder::ascii(0x0110, "NIKON Z 9"),
+            dng_builder::long(0x0111, 0),
+            undef_bytes(
+                0x927C,
+                &[b"Nikon\0\x02\0\0\0".as_slice(), &maker_note].concat(),
+            ),
+        ],
+        &[0xFF, 0x10, 0xFF, 0x50],
+        0x0111,
+    );
+    let limits = DecodeLimits::default();
+    for error in [
+        zenraw_parse::probe(&data, &limits, None).unwrap_err(),
+        zenraw_parse::decode(&data, &limits, None).unwrap_err(),
+    ] {
+        assert!(
+            matches!(error.error(), ParseError::UnsupportedFeature(message) if message.contains("HE*")),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn fuji_compressed_bayer_refuses_at_probe_and_decode() {
+    use zenraw_parse::ParseError;
+
+    let mut data = vec![0u8; 108];
+    data[..16].copy_from_slice(b"FUJIFILMCCD-RAW ");
+    let cfa = [0, 0, 0, 1, 1, 0, 0, 4, 0, 16, 0, 16];
+    data[92..96].copy_from_slice(&108u32.to_be_bytes());
+    data[96..100].copy_from_slice(&(cfa.len() as u32).to_be_bytes());
+    data[100..104].copy_from_slice(&(108 + cfa.len() as u32).to_be_bytes());
+    data[104..108].copy_from_slice(&32u32.to_be_bytes());
+    data.extend_from_slice(&cfa);
+    data.extend_from_slice(b"IS\x01\x00\x0e\x00\x10\x00\x10\x00\x10\x00\x10\x01\x00\x08");
+    data.extend_from_slice(&[0; 16]);
+    let limits = DecodeLimits::default();
+    for error in [
+        zenraw_parse::probe(&data, &limits, None).unwrap_err(),
+        zenraw_parse::decode(&data, &limits, None).unwrap_err(),
+    ] {
+        assert!(
+            matches!(error.error(), ParseError::UnsupportedFeature(message) if message.contains("compressed Bayer")),
+            "{error}"
+        );
+    }
+}
+
 fn make_gradient_bayer_strip(w: u32, h: u32) -> Vec<u8> {
     let mut strip = Vec::with_capacity((w * h * 2) as usize);
     for r in 0..h {

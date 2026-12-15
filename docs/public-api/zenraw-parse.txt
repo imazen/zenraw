@@ -6,27 +6,27 @@
 # impls omitted; re-export duplicates annotated `[also: path]`.
 # DO NOT EDIT BY HAND — commit regenerated changes with the code.
 #
-# files: zenraw-parse.txt 985 lines (supported surface) | zenraw-parse.features.txt 0 added (features: deflate,nikon-he,std) | zenraw-parse.internal.txt 19 lines (19 hidden + 0 excluded-feature)
+# files: zenraw-parse.txt 996 lines (supported surface) | zenraw-parse.features.txt 0 added (features: deflate,nikon-he,std) | zenraw-parse.internal.txt 19 lines (19 hidden + 0 excluded-feature)
 
 ## summary
 #
 #   pub modules                                22
 #   pub types (struct/enum/trait/alias)        67
-#   pub consts/statics                        261
+#   pub consts/statics                        262
 #   free functions                             68
-#   inherent methods                          108
+#   inherent methods                          112
 #   struct fields                             374
-#   enum variants                             122
+#   enum variants                             128
 #   trait roster entries (type × trait)       128
 #   auto-trait-complete types                  36
 #
 # per-module pub lines:
-#   (root)                          334
+#   (root)                          337
 #   apple                            22
 #   arw                               2
-#   classify                         16
+#   classify                         19
 #   cr2                               2
-#   dng                             112
+#   dng                             116
 #   error                            23
 #   exif                             32
 #   limits                           43
@@ -38,13 +38,13 @@
 #   pef                               2
 #   raf                               2
 #   rw2                               2
-#   tags                            215
+#   tags                            216
 #   tiff                             54
 #   tiff_ep                           2
 #   unpack                            5
 #   xmp                               3
 
-## items (948 lines)
+## items (959 lines)
 
 pub mod zenraw_parse
 pub mod apple
@@ -82,10 +82,13 @@ pub classify::FileFormat::Cr3
 pub classify::FileFormat::Dng
 pub classify::FileFormat::Jpeg
 pub classify::FileFormat::Nef
+pub classify::FileFormat::Nrw
 pub classify::FileFormat::Orf
 pub classify::FileFormat::Pef
 pub classify::FileFormat::Raf
 pub classify::FileFormat::Rw2
+pub classify::FileFormat::Sr2
+pub classify::FileFormat::Srf
 pub classify::FileFormat::TiffRaw
 pub classify::FileFormat::Unknown
 pub const fn classify::FileFormat::has_gain_map(self) -> bool [also: (root)]
@@ -144,6 +147,7 @@ pub dng::DngColorProfile::look_table: core::option::Option<dng::HueSatMap>
 pub dng::DngColorProfile::noise_profile: alloc::vec::Vec<(f64, f64)>
 pub dng::DngColorProfile::profile_name: core::option::Option<alloc::string::String>
 pub dng::DngColorProfile::profile_tone_curve: core::option::Option<alloc::vec::Vec<f32>>
+pub fn dng::DngColorProfile::heap_bytes(&self) -> u64
 pub dng::HueSatMap::data: alloc::vec::Vec<f32>
 pub dng::HueSatMap::hue_divs: u32
 pub dng::HueSatMap::sat_divs: u32
@@ -185,6 +189,7 @@ pub dng::RawMetadata::width: u32
 pub dng::RawMetadata::xmp: core::option::Option<alloc::string::String>
 pub fn dng::RawMetadata::cropped_dimensions(&self) -> (u32, u32)
 pub fn dng::RawMetadata::estimated_parse_memory_bytes(&self) -> u64
+pub fn dng::RawMetadata::heap_bytes(&self) -> u64
 pub mod error
 pub error::AllocPref::CodecDefault
 pub error::AllocPref::Fallible
@@ -501,6 +506,7 @@ pub const tags::MODEL: u16
 pub const tags::NEW_SUBFILE_TYPE: u16
 pub const tags::NIKON_MK_BLACK_LEVEL: u16
 pub const tags::NIKON_MK_COLOR_BALANCE: u16
+pub const tags::NIKON_MK_COMPRESSION_INFO: u16
 pub const tags::NIKON_MK_CROP_HI_SPEED: u16
 pub const tags::NIKON_MK_LINEARIZATION_TABLE: u16
 pub const tags::NIKON_MK_NEF_COMPRESSION: u16
@@ -748,10 +754,13 @@ pub FileFormat::Cr3
 pub FileFormat::Dng
 pub FileFormat::Jpeg
 pub FileFormat::Nef
+pub FileFormat::Nrw
 pub FileFormat::Orf
 pub FileFormat::Pef
 pub FileFormat::Raf
 pub FileFormat::Rw2
+pub FileFormat::Sr2
+pub FileFormat::Srf
 pub FileFormat::TiffRaw
 pub FileFormat::Unknown
 pub enum IfdKind [also: tiff]
@@ -864,6 +873,7 @@ pub DngColorProfile::look_table: core::option::Option<dng::HueSatMap>
 pub DngColorProfile::noise_profile: alloc::vec::Vec<(f64, f64)>
 pub DngColorProfile::profile_name: core::option::Option<alloc::string::String>
 pub DngColorProfile::profile_tone_curve: core::option::Option<alloc::vec::Vec<f32>>
+pub fn dng::DngColorProfile::heap_bytes(&self) -> u64
 #[non_exhaustive] pub struct GainMapInfo [also: apple]
 pub GainMapInfo::alternate_headroom: core::option::Option<f64>
 pub GainMapInfo::base_headroom: core::option::Option<f64>
@@ -957,6 +967,7 @@ pub RawMetadata::width: u32
 pub RawMetadata::xmp: core::option::Option<alloc::string::String>
 pub fn dng::RawMetadata::cropped_dimensions(&self) -> (u32, u32)
 pub fn dng::RawMetadata::estimated_parse_memory_bytes(&self) -> u64
+pub fn dng::RawMetadata::heap_bytes(&self) -> u64
 pub struct TiffFile [also: tiff]
 pub fn tiff::TiffFile::exif_ifd(&self) -> core::option::Option<&tiff::Ifd>
 pub fn tiff::TiffFile::find_entry(&self, u16) -> core::option::Option<(&tiff::Ifd, &tiff::IfdEntry)>

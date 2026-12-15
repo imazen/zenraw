@@ -9,7 +9,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use whereat::at;
 
-use crate::error::{LimitKind, ParseError, Result};
+use crate::error::{LimitKind, ParseError, Result, vec_with_capacity};
 use crate::limits::DecodeLimits;
 use crate::tags;
 
@@ -134,6 +134,10 @@ pub struct Ifd {
 }
 
 impl Ifd {
+    pub(crate) fn heap_bytes(&self) -> u64 {
+        heap_bytes(&self.entries)
+    }
+
     #[inline]
     #[must_use]
     pub const fn offset(&self) -> u64 {
@@ -270,6 +274,53 @@ pub struct TiffFile {
     ifds: Vec<Ifd>,
 }
 
+fn heap_bytes<T>(vec: &Vec<T>) -> u64 {
+    (vec.capacity() as u64).saturating_mul(size_of::<T>() as u64)
+}
+
+#[derive(Default)]
+struct IfdTraversal {
+    ifds: Vec<Ifd>,
+    visited: Vec<u64>,
+    entry_bytes: u64,
+}
+
+impl IfdTraversal {
+    fn read(
+        &mut self,
+        data: &[u8],
+        offset: u64,
+        bo: ByteOrder,
+        is_bigtiff: bool,
+        kind: IfdKind,
+        limits: &DecodeLimits,
+    ) -> Result<usize> {
+        let retained = self.entry_bytes + heap_bytes(&self.ifds) + heap_bytes(&self.visited);
+        // Exact-capacity growth, including the old allocation if realloc moves it.
+        reserve_if_full(&mut self.visited, retained, limits)?;
+        self.visited.push(offset);
+        let retained = self.entry_bytes + heap_bytes(&self.ifds) + heap_bytes(&self.visited);
+        reserve_if_full(&mut self.ifds, retained, limits)?;
+        let retained = self.entry_bytes + heap_bytes(&self.ifds) + heap_bytes(&self.visited);
+        let available = limits.after_reserving(retained)?;
+        let ifd = parse_single_ifd(data, offset, bo, is_bigtiff, kind, &available)?;
+        self.entry_bytes += ifd.heap_bytes();
+        let index = self.ifds.len();
+        self.ifds.push(ifd);
+        Ok(index)
+    }
+}
+
+fn reserve_if_full<T>(vec: &mut Vec<T>, retained: u64, limits: &DecodeLimits) -> Result<()> {
+    if vec.len() == vec.capacity() {
+        let new_bytes = (vec.len() as u64 + 1).saturating_mul(size_of::<T>() as u64);
+        limits.check_working_memory(retained.saturating_add(new_bytes))?;
+        vec.try_reserve_exact(1)
+            .map_err(|_| at!(ParseError::OutOfMemory("TIFF traversal".into())))?;
+    }
+    Ok(())
+}
+
 impl TiffFile {
     /// Parse a TIFF/BigTIFF/ORF/RW2 container's IFD tree with strict resource bounds.
     pub fn parse(data: &[u8], limits: &DecodeLimits) -> Result<Self> {
@@ -324,24 +375,22 @@ impl TiffFile {
         };
 
         let is_bigtiff = kind == TiffKind::BigTiff;
-        let mut ifds = Vec::new();
-        let mut visited = Vec::new();
+        let mut traversal = IfdTraversal::default();
 
         // Walk top-level IFD chain
         let mut cur = first_ifd;
         let mut main_idx = 0usize;
         while cur != 0 {
-            if visited.contains(&cur) {
+            if traversal.visited.contains(&cur) {
                 break; // cycle guard
             }
-            if ifds.len() >= limits.max_ifd_count() {
+            if traversal.ifds.len() >= limits.max_ifd_count() {
                 return Err(at!(ParseError::LimitExceeded(
                     LimitKind::Structure,
                     format!("IFD count exceeded limit {}", limits.max_ifd_count()),
                 )));
             }
-            visited.push(cur);
-            let ifd = parse_single_ifd(
+            let idx = traversal.read(
                 data,
                 cur,
                 byte_order,
@@ -349,27 +398,16 @@ impl TiffFile {
                 IfdKind::Main(main_idx),
                 limits,
             )?;
-            let next = ifd.next_ifd_offset;
-            let idx = ifds.len();
-            ifds.push(ifd);
+            let next = traversal.ifds[idx].next_ifd_offset;
             main_idx += 1;
 
             // Recursively parse SubIFDs / EXIF / GPS referenced from this IFD
-            collect_child_ifds(
-                data,
-                byte_order,
-                is_bigtiff,
-                idx,
-                1,
-                limits,
-                &mut visited,
-                &mut ifds,
-            )?;
+            collect_child_ifds(data, byte_order, is_bigtiff, idx, 1, limits, &mut traversal)?;
 
             cur = next;
         }
 
-        if ifds.is_empty() {
+        if traversal.ifds.is_empty() {
             return Err(at!(ParseError::Malformed(
                 "TIFF file contains no IFDs".into()
             )));
@@ -378,7 +416,7 @@ impl TiffFile {
         Ok(Self {
             byte_order,
             kind,
-            ifds,
+            ifds: traversal.ifds,
         })
     }
 
@@ -399,6 +437,62 @@ impl TiffFile {
     #[must_use]
     pub fn ifds(&self) -> &[Ifd] {
         &self.ifds
+    }
+
+    pub(crate) fn heap_bytes(&self) -> u64 {
+        heap_bytes(&self.ifds) + self.ifds.iter().map(Ifd::heap_bytes).sum::<u64>()
+    }
+
+    /// Reserve the live directory tree and the bounded TIFF metadata and index copies.
+    /// Tag values that remain borrowed do not consume the budget.
+    pub(crate) fn decode_limits(
+        &self,
+        data: &[u8],
+        limits: &DecodeLimits,
+        fixed_scratch: u64,
+    ) -> Result<DecodeLimits> {
+        let mut bytes = self.heap_bytes().saturating_add(fixed_scratch);
+        for ifd in self.ifds() {
+            for entry in ifd.entries() {
+                let count = entry.count();
+                let size = match entry.tag() {
+                    // Two copies of a directory's indexes may coexist (ORF).
+                    tags::STRIP_OFFSETS
+                    | tags::STRIP_BYTE_COUNTS
+                    | tags::TILE_OFFSETS
+                    | tags::TILE_BYTE_COUNTS => {
+                        count.min(limits.max_tiles().max(65_536) as u64) * 16
+                    }
+                    // Numeric conversion and a destination vector may coexist.
+                    tags::BLACK_LEVEL => count.min(1024) * 8,
+                    tags::BLACK_LEVEL_DELTA_H | tags::BLACK_LEVEL_DELTA_V => {
+                        count.min(u64::from(limits.max_dimension())) * 8
+                    }
+                    tags::MASKED_AREAS => count.min(64) * 16,
+                    tags::LINEARIZATION_TABLE => count.min(65_536) * 10,
+                    tags::PROFILE_TONE_CURVE => count.min(16_384) * 16,
+                    tags::PROFILE_HUE_SAT_MAP_DATA_1
+                    | tags::PROFILE_HUE_SAT_MAP_DATA_2
+                    | tags::PROFILE_LOOK_TABLE_DATA => count.min(4 * 1024 * 1024) * 16,
+                    tags::MAKE | tags::MODEL | tags::UNIQUE_CAMERA_MODEL | tags::PROFILE_NAME => {
+                        entry.raw_bytes(data, self.byte_order).map_or(0, |raw| {
+                            // Trim at the first NUL as ascii_val does. Allow for
+                            // a combined model name and its growth while formatting.
+                            raw.iter().position(|&b| b == 0).unwrap_or(raw.len()) as u64 * 4
+                        })
+                    }
+                    tags::PROFILE_GAIN_TABLE_MAP => entry
+                        .raw_bytes(data, self.byte_order)
+                        .map_or(0, |raw| (raw.len() as u64).min(64 * 1024 * 1024)),
+                    tags::OPCODE_LIST_1 | tags::OPCODE_LIST_2 | tags::OPCODE_LIST_3 => entry
+                        .raw_bytes(data, self.byte_order)
+                        .map_or(0, crate::opcodes::allocation_bound),
+                    _ => 0,
+                };
+                bytes = bytes.saturating_add(size);
+            }
+        }
+        limits.after_reserving(bytes)
     }
 
     /// Convenience accessor for IFD0.
@@ -472,50 +566,61 @@ fn collect_child_ifds(
     parent_idx: usize,
     depth: usize,
     limits: &DecodeLimits,
-    visited: &mut Vec<u64>,
-    ifds: &mut Vec<Ifd>,
+    traversal: &mut IfdTraversal,
 ) -> Result<()> {
     if depth > limits.max_ifd_depth() {
         return Ok(());
     }
 
-    let mut children: Vec<(u64, IfdKind)> = Vec::new();
+    let mut children = [(0, IfdKind::SubIfd); 34];
     {
-        let parent = &ifds[parent_idx];
-        for off in parent.u64_vec(data, bo, tags::SUB_IFDS, 32) {
-            if off != 0 {
-                children.push((off, IfdKind::SubIfd));
+        let parent = &traversal.ifds[parent_idx];
+        if let Some(entry) = parent.entry(tags::SUB_IFDS)
+            && let Some(bytes) = entry.raw_bytes(data, bo)
+            && let Some(size) = tiff_type_size(entry.dtype)
+        {
+            for (child, value) in children
+                .iter_mut()
+                .zip(bytes.chunks_exact(size as usize))
+                .take(32)
+            {
+                child.0 = read_uint_at(value, 0, entry.dtype, bo).unwrap_or(0);
             }
         }
-        if let Some(off) = parent.u64_val(data, bo, tags::EXIF_IFD)
-            && off != 0
-        {
-            children.push((off, IfdKind::Exif));
-        }
-        if let Some(off) = parent.u64_val(data, bo, tags::GPS_IFD)
-            && off != 0
-        {
-            children.push((off, IfdKind::Gps));
-        }
+        children[32] = (
+            parent.u64_val(data, bo, tags::EXIF_IFD).unwrap_or(0),
+            IfdKind::Exif,
+        );
+        children[33] = (
+            parent.u64_val(data, bo, tags::GPS_IFD).unwrap_or(0),
+            IfdKind::Gps,
+        );
     }
 
     for (start_off, kind) in children {
         let mut cur = start_off;
         while cur != 0 {
-            if visited.contains(&cur) || ifds.len() >= limits.max_ifd_count() {
+            if traversal.visited.contains(&cur) || traversal.ifds.len() >= limits.max_ifd_count() {
                 break;
             }
-            visited.push(cur);
-            let Ok(child) = parse_single_ifd(data, cur, bo, is_bigtiff, kind, limits) else {
-                // Corrupt optional SubIFD/EXIF pointer should not break valid siblings
-                break;
+            let idx = match traversal.read(data, cur, bo, is_bigtiff, kind, limits) {
+                Ok(idx) => idx,
+                Err(error)
+                    if matches!(
+                        error.error(),
+                        ParseError::LimitExceeded(LimitKind::Memory, _)
+                            | ParseError::OutOfMemory(_)
+                    ) =>
+                {
+                    return Err(error);
+                }
+                // Corrupt optional SubIFD/EXIF pointer should not break valid siblings.
+                Err(_) => break,
             };
-            let next = child.next_ifd_offset;
-            let idx = ifds.len();
-            ifds.push(child);
+            let next = traversal.ifds[idx].next_ifd_offset;
 
             if kind == IfdKind::SubIfd {
-                collect_child_ifds(data, bo, is_bigtiff, idx, depth + 1, limits, visited, ifds)?;
+                collect_child_ifds(data, bo, is_bigtiff, idx, depth + 1, limits, traversal)?;
             }
             cur = if kind == IfdKind::SubIfd { next } else { 0 };
         }
@@ -579,7 +684,8 @@ pub(crate) fn parse_single_ifd(
         ))));
     }
 
-    let mut entries = Vec::with_capacity(count);
+    limits.check_working_memory((count as u64).saturating_mul(size_of::<IfdEntry>() as u64))?;
+    let mut entries = vec_with_capacity(limits.alloc_pref(), true, count)?;
     for i in 0..count {
         let e = entries_start + i * entry_size;
         let tag = read_u16(data, e, bo);

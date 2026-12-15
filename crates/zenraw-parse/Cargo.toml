@@ -23,14 +23,15 @@ enough = { version = "0.4.5", default-features = false }
 how-far = { version = "0.1.0", default-features = false }
 bytemuck = { version = "1.25.2", features = ["extern_crate_alloc"] }
 memchr = { version = "2.8.4", default-features = false }
-ticoraw = { version = "0.2.0", default-features = false, optional = true }
+# The Nikon HE working-set bound is specific to these decoder allocations.
+ticoraw = { version = "=0.2.0", default-features = false, optional = true }
 
 [features]
 default = ["std"]
 std = ["enough/std", "whereat/std"]
 # Retained for workspace fuzz manifest compatibility.
 deflate = []
-# Opt-in Nikon High Efficiency (HE/HE*) decoder via `ticoraw` (disabled by default).
+# Opt-in Nikon High Efficiency (HE) decoder via `ticoraw` (disabled by default).
 nikon-he = ["std", "dep:ticoraw"]
 
 [dev-dependencies]

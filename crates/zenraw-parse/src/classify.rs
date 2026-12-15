@@ -19,8 +19,14 @@ pub enum FileFormat {
     Cr2,
     /// Nikon NEF (TIFF container with Nikon Make + CFA/NEF SubIFD).
     Nef,
-    /// Sony ARW (TIFF container with Sony Make + ARW SubIFD / SR2 / MRW).
+    /// Nikon COOLPIX NRW. Recognized, with sensor decoding unavailable.
+    Nrw,
+    /// Sony ARW (TIFF container with Sony Make and ARW metadata).
     Arw,
+    /// Sony DSC-F828 or DSC-V3 SRF. Recognized, with sensor decoding unavailable.
+    Srf,
+    /// Sony DSC-R1 SR2. Recognized, with sensor decoding unavailable.
+    Sr2,
     /// Pentax PEF (TIFF container with Pentax Make + CFA/Huffman RAW).
     Pef,
     /// TIFF-based proprietary or TIFF-EP RAW format (Leaf MOS, Hasselblad 3FR, etc.).
@@ -81,7 +87,10 @@ impl core::fmt::Display for FileFormat {
             Self::Dng => write!(f, "DNG"),
             Self::Cr2 => write!(f, "Canon CR2"),
             Self::Nef => write!(f, "Nikon NEF"),
+            Self::Nrw => write!(f, "Nikon NRW"),
             Self::Arw => write!(f, "Sony ARW"),
+            Self::Srf => write!(f, "Sony SRF"),
+            Self::Sr2 => write!(f, "Sony SR2"),
             Self::Pef => write!(f, "Pentax PEF"),
             Self::TiffRaw => write!(f, "TIFF-based RAW"),
             Self::Cr3 => write!(f, "Canon CR3"),
@@ -229,6 +238,7 @@ fn classify_vendor_tiff_classic(data: &[u8], be: bool) -> Option<FileFormat> {
     let mut has_dng_private = false;
     let mut is_cfa_or_pentax_comp = false;
     let mut is_nikon_comp = false;
+    let mut model = &[][..];
 
     for i in 0..max_entries {
         let e = entries_start + i * 12;
@@ -248,7 +258,7 @@ fn classify_vendor_tiff_classic(data: &[u8], be: bool) -> Option<FileFormat> {
             u32::from_le_bytes([data[e + 4], data[e + 5], data[e + 6], data[e + 7]]) as usize
         };
         match tag {
-            crate::tags::MAKE if dtype == 2 && cnt >= 4 => {
+            crate::tags::MAKE | crate::tags::MODEL if dtype == 2 && cnt >= 4 => {
                 let val_off = if cnt <= 4 {
                     e + 8
                 } else if be {
@@ -264,7 +274,9 @@ fn classify_vendor_tiff_classic(data: &[u8], be: bool) -> Option<FileFormat> {
                     .is_some_and(|end| end <= data.len())
                 {
                     let s = &data[val_off..val_off + len];
-                    if s.windows(6).any(|w| w.eq_ignore_ascii_case(b"PENTAX"))
+                    if tag == crate::tags::MODEL {
+                        model = s.split(|&b| b == 0).next().unwrap_or_default().trim_ascii();
+                    } else if s.windows(6).any(|w| w.eq_ignore_ascii_case(b"PENTAX"))
                         || s.windows(5).any(|w| w.eq_ignore_ascii_case(b"RICOH"))
                         || s.windows(5).any(|w| w.eq_ignore_ascii_case(b"ASAHI"))
                     {
@@ -310,10 +322,43 @@ fn classify_vendor_tiff_classic(data: &[u8], be: bool) -> Option<FileFormat> {
         return Some(FileFormat::Pef);
     }
     if is_nikon && (has_sub_ifds || is_cfa_or_pentax_comp || is_nikon_comp) {
-        return Some(FileFormat::Nef);
+        const NRW_MODELS: &[&[u8]] = &[
+            b"COOLPIX A1000",
+            b"COOLPIX B700",
+            b"COOLPIX P330",
+            b"COOLPIX P340",
+            b"COOLPIX P6000",
+            b"COOLPIX P7000",
+            b"COOLPIX P7100",
+            b"COOLPIX P7700",
+            b"COOLPIX P7800",
+            b"COOLPIX P950",
+            b"COOLPIX P1000",
+            b"COOLPIX P1100",
+        ];
+        return Some(
+            if NRW_MODELS
+                .iter()
+                .any(|name| model.eq_ignore_ascii_case(name))
+            {
+                FileFormat::Nrw
+            } else {
+                FileFormat::Nef
+            },
+        );
     }
-    if is_sony && (has_sub_ifds || has_dng_private || is_cfa_or_pentax_comp) {
-        return Some(FileFormat::Arw);
+    if is_sony {
+        // The SR2 private directory is shared by newer ARW cameras.
+        // The model identifies the legacy container, including SRF without a CFA IFD.
+        if model.eq_ignore_ascii_case(b"DSC-F828") || model.eq_ignore_ascii_case(b"DSC-V3") {
+            return Some(FileFormat::Srf);
+        }
+        if model.eq_ignore_ascii_case(b"DSC-R1") {
+            return Some(FileFormat::Sr2);
+        }
+        if has_sub_ifds || has_dng_private || is_cfa_or_pentax_comp {
+            return Some(FileFormat::Arw);
+        }
     }
     None
 }

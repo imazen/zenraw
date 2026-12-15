@@ -7,7 +7,7 @@
 use alloc::vec::Vec;
 use archmage::prelude::*;
 use whereat::at;
-use zenraw_parse::{AllocPref, RawData, RawImage};
+use zenraw_parse::{AllocPref, RawData, RawImage, RawMetadata};
 
 use crate::error::{DevelopError, Result, alloc_zeroed};
 
@@ -26,7 +26,16 @@ pub fn normalize_sensor(
     alloc_pref: AllocPref,
     pulse: &dyn how_far::Pulse,
 ) -> Result<Vec<f32>> {
-    let meta = &raw.metadata;
+    normalize_samples(&raw.data, &raw.metadata, clamp_upper, alloc_pref, pulse)
+}
+
+pub(crate) fn normalize_samples(
+    data: &RawData,
+    meta: &RawMetadata,
+    clamp_upper: bool,
+    alloc_pref: AllocPref,
+    pulse: &dyn how_far::Pulse,
+) -> Result<Vec<f32>> {
     let w = meta.width as usize;
     let h = meta.height as usize;
     let spp = usize::from(meta.samples_per_pixel);
@@ -46,7 +55,7 @@ pub fn normalize_sensor(
         && bl.levels.iter().all(|&v| v == bl.levels[0]);
     let is_uniform_wl = wl.iter().all(|&v| v == wl[0]);
 
-    if let RawData::F32(ref src) = raw.data
+    if let RawData::F32(src) = data
         && is_uniform_bl
         && is_uniform_wl
         && lin_lut.is_none()
@@ -75,7 +84,7 @@ pub fn normalize_sensor(
     let c_phase = (rep_c - (aa_left % rep_c)) % rep_c;
 
     // Fast SIMD path for 1-spp U16 Bayer/CFA with uniform or 2×2 BlackLevel, uniform WhiteLevel, no deltas/LUT.
-    if let RawData::U16(ref src) = raw.data
+    if let RawData::U16(src) = data
         && spp == 1
         && src.len() == total
         && lin_lut.is_none()
@@ -109,8 +118,8 @@ pub fn normalize_sensor(
         return Ok(out);
     }
 
-    match raw.data {
-        RawData::U16(ref src) => {
+    match data {
+        RawData::U16(src) => {
             if src.len() < total {
                 return Err(at!(DevelopError::InvalidBuffer(
                     "u16 sensor slice shorter than width*height*spp".into()
@@ -166,7 +175,7 @@ pub fn normalize_sensor(
                 }
             }
         }
-        RawData::F32(ref src) => {
+        RawData::F32(src) => {
             if src.len() < total {
                 return Err(at!(DevelopError::InvalidBuffer(
                     "f32 sensor slice shorter than width*height*spp".into()

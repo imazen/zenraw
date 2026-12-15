@@ -24,11 +24,11 @@ use crate::dng::{
 };
 use crate::error::{AllocPref, ParseError, Result, alloc_zeroed};
 use crate::limits::DecodeLimits;
-use crate::makernote::{parse_olympus_makernote, srgb_matrix_to_xyz_d50};
+use crate::makernote::{parse_olympus_makernote_result, srgb_matrix_to_xyz_d50};
 use crate::tags;
 use crate::tiff::{ByteOrder, TiffFile, TiffKind};
 use crate::unpack::unpack_u16_row;
-use crate::xmp::extract_xmp;
+use crate::xmp::extract_xmp_checked;
 
 /// Detected Olympus ORF raw payload layout.
 enum OrfEncoding {
@@ -50,6 +50,7 @@ enum OrfEncoding {
 /// Probe Olympus / OM System ORF metadata without decoding sensor pixels.
 pub fn probe_orf(data: &[u8], limits: &DecodeLimits) -> Result<RawMetadata> {
     let tiff = TiffFile::parse(data, limits)?;
+    let limits = &tiff.decode_limits(data, limits, 1024)?;
     let (meta, _) = build_orf_metadata(data, &tiff, limits)?;
     Ok(meta)
 }
@@ -62,7 +63,9 @@ pub fn decode_orf(
 ) -> Result<RawImage> {
     pulse.check().map_err(|r| at!(ParseError::from(r)))?;
     let tiff = TiffFile::parse(data, limits)?;
+    let limits = &tiff.decode_limits(data, limits, 1024)?;
     let (meta, encoding) = build_orf_metadata(data, &tiff, limits)?;
+    let limits = &limits.after_reserving(meta.xmp_bytes())?;
 
     let w = meta.width as usize;
     let h = meta.height as usize;
@@ -156,7 +159,7 @@ fn build_orf_metadata(
         )));
     }
 
-    let mk = parse_olympus_makernote(data, tiff, limits);
+    let mk = parse_olympus_makernote_result(data, tiff, limits).transpose()?;
     let bps = mk.as_ref().and_then(|m| m.valid_bits).unwrap_or(12);
 
     // Determine encoding variant:
@@ -272,7 +275,7 @@ fn build_orf_metadata(
         opcode_list_1: Vec::new(),
         opcode_list_2: Vec::new(),
         opcode_list_3: Vec::new(),
-        xmp: extract_xmp(data),
+        xmp: extract_xmp_checked(data, limits)?,
         is_tiled: false,
         tile_width: width,
         tile_height: height,

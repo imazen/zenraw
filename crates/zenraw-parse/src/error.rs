@@ -63,6 +63,15 @@ impl From<enough::StopReason> for ParseError {
 /// Crate result alias carrying `whereat` location traces.
 pub type Result<T> = core::result::Result<T, At<ParseError>>;
 
+impl ParseError {
+    pub(crate) fn is_allocation_error(&self) -> bool {
+        matches!(
+            self,
+            Self::LimitExceeded(LimitKind::Memory, _) | Self::OutOfMemory(_)
+        )
+    }
+}
+
 impl enough::AsStopReason for ParseError {
     fn as_stop_reason(&self) -> Option<enough::StopReason> {
         match self {

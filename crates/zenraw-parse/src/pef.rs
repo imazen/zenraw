@@ -20,11 +20,11 @@ use crate::dng::{
 };
 use crate::error::{AllocPref, LimitKind, ParseError, Result, alloc_zeroed};
 use crate::limits::DecodeLimits;
-use crate::makernote::{PentaxMakerNote, parse_pentax_makernote};
+use crate::makernote::{PentaxMakerNote, parse_pentax_makernote_result};
 use crate::tags;
 use crate::tiff::{ByteOrder, TiffFile};
 use crate::unpack::unpack_u16_row;
-use crate::xmp::extract_xmp;
+use crate::xmp::extract_xmp_checked;
 
 /// Standard Pentax 12-bit default Huffman codewords & lengths (used only if tag `0x0220` is absent).
 const PENTAX_DEFAULT_CODES: [u16; 13] = [
@@ -36,6 +36,7 @@ const PENTAX_DEFAULT_LENS: [u8; 13] = [5, 3, 3, 2, 2, 3, 4, 6, 7, 8, 9, 10, 10];
 /// Probe Pentax PEF metadata without decoding sensor pixels.
 pub fn probe_pef(data: &[u8], limits: &DecodeLimits) -> Result<RawMetadata> {
     let tiff = TiffFile::parse(data, limits)?;
+    let limits = &tiff.decode_limits(data, limits, 10 * 1024)?;
     let (meta, _) = build_pef_metadata(data, &tiff, limits)?;
     Ok(meta)
 }
@@ -48,7 +49,12 @@ pub fn decode_pef(
 ) -> Result<RawImage> {
     pulse.check().map_err(|r| at!(ParseError::from(r)))?;
     let tiff = TiffFile::parse(data, limits)?;
+    let limits = &tiff.decode_limits(data, limits, 10 * 1024)?;
     let (meta, mk) = build_pef_metadata(data, &tiff, limits)?;
+    let limits = &limits.after_reserving(
+        meta.xmp_bytes()
+            .saturating_add(pentax_table_bytes(mk.as_ref())),
+    )?;
 
     let bo = tiff.byte_order();
     let ifd0 = tiff.ifd0();
@@ -187,7 +193,8 @@ fn build_pef_metadata(
 
     limits.check_image_allocation(width, height, 1, 2)?;
 
-    let mk = parse_pentax_makernote(data, tiff, limits);
+    let mk = parse_pentax_makernote_result(data, tiff, limits).transpose()?;
+    let limits = &limits.after_reserving(pentax_table_bytes(mk.as_ref()))?;
 
     // CFA pattern: check IFD0 tag 0x828E first, else default RGGB (refined by CameraDb for BGGR models like K-5 II s)
     let cfa = read_ifd_cfa(ifd0, data, bo).unwrap_or_else(CfaPattern::rggb);
@@ -275,7 +282,7 @@ fn build_pef_metadata(
         opcode_list_1: Vec::new(),
         opcode_list_2: Vec::new(),
         opcode_list_3: Vec::new(),
-        xmp: extract_xmp(data),
+        xmp: extract_xmp_checked(data, limits)?,
         is_tiled: false,
         tile_width: width,
         tile_height: height,
@@ -283,6 +290,11 @@ fn build_pef_metadata(
     };
 
     Ok((meta, mk))
+}
+
+fn pentax_table_bytes(note: Option<&PentaxMakerNote>) -> u64 {
+    note.and_then(|note| note.huffman_table.as_ref())
+        .map_or(0, |table| table.capacity() as u64)
 }
 
 fn read_ifd_cfa(ifd: &crate::tiff::Ifd, data: &[u8], bo: ByteOrder) -> Option<CfaPattern> {

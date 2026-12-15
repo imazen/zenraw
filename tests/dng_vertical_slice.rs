@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use support::dng_builder::{self, Entry, build_tiff};
 use zenpixels::PixelFormat;
 use zenraw::{
-    DecodeLimits, DemosaicMethod, FileFormat, HighlightMode, OutputMode, OutputPrimaries,
+    DecodeLimits, DemosaicMethod, FileFormat, HighlightMode, OutputMode, OutputPrimaries, RawData,
     RawDecodeConfig, RawError, SensorLayout, ToneCurveMode, classify, decode, parse_raw, probe,
 };
 
@@ -622,8 +622,9 @@ fn peak_limit_accounts_for_simultaneous_sensor_and_rgb_buffers() {
         .with_crop(false)
         .with_orientation(false);
 
-    // The u16 sensor, f32 normalized CFA and f32 RGB allocations coexist.
-    let peak = u64::from(w * h) * (2 + 4 + 12);
+    // The metadata, u16 sensor, f32 normalized CFA and f32 RGB allocations coexist.
+    let raw = parse_raw(&dng, &DecodeLimits::default(), None).unwrap();
+    let peak = raw.metadata.heap_bytes() + u64::from(w * h) * (2 + 4 + 12);
     let below = config.clone().with_max_decode_bytes(peak - 1);
     let error = decode(&dng, &below, None).expect_err("limit below combined buffers");
     assert!(matches!(
@@ -643,4 +644,32 @@ fn peak_limit_accounts_for_simultaneous_sensor_and_rgb_buffers() {
             .all(|(a, b)| a.to_bits() == b.to_bits())
     );
     assert_eq!(actual.len(), expected.len());
+}
+
+#[test]
+fn parser_limit_includes_metadata_and_sensor_at_the_same_time() {
+    let (w, h) = (64, 32);
+    let strip = vec![0x20; (w * h * 2) as usize];
+    let xmp = format!("<x:xmpmeta>{}</x:xmpmeta>", "x".repeat(8192));
+    let dng = build_synthetic_bayer_dng(
+        w,
+        h,
+        16,
+        1,
+        1,
+        &strip,
+        vec![dng_builder::bytes(700, xmp.as_bytes())],
+    );
+    let limits = DecodeLimits::default().with_max_memory_bytes(11 * 1024);
+    let probe = zenraw::probe_with_limits(&dng, &limits, None).expect("metadata fits by itself");
+    assert_eq!(probe.xmp(), Some(xmp.as_str()));
+    let error =
+        parse_raw(&dng, &limits, None).expect_err("metadata plus the sensor exceeds the budget");
+    assert!(matches!(
+        error.error(),
+        RawError::LimitExceeded(zenraw::RawLimitKind::Memory, _)
+    ));
+    let raw = parse_raw(&dng, &limits.with_max_memory_bytes(16 * 1024), None).unwrap();
+    assert_eq!(raw.metadata.xmp.as_deref(), Some(xmp.as_str()));
+    assert!(matches!(raw.data, RawData::U16(samples) if samples == vec![0x2020; (w*h) as usize]));
 }

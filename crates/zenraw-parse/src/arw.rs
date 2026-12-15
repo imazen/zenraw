@@ -28,15 +28,20 @@ use crate::dng::{
 use crate::error::{AllocPref, LimitKind, ParseError, Result, alloc_zeroed};
 use crate::limits::DecodeLimits;
 use crate::ljpeg::decode_ljpeg;
-use crate::makernote::{SonyMetadata, parse_sony_metadata, srgb_matrix_to_xyz_d50};
+use crate::makernote::{SonyMetadata, parse_sony_metadata_result, srgb_matrix_to_xyz_d50};
 use crate::tags;
 use crate::tiff::{ByteOrder, Ifd, TiffFile};
 use crate::unpack::unpack_u16_row;
-use crate::xmp::extract_xmp;
+use crate::xmp::extract_xmp_checked;
+use crate::{FileFormat, classify, unsupported_format};
 
 /// Probe Sony ARW metadata without decoding sensor pixels.
 pub fn probe_arw(data: &[u8], limits: &DecodeLimits) -> Result<RawMetadata> {
+    if let format @ (FileFormat::Srf | FileFormat::Sr2) = classify(data) {
+        return Err(unsupported_format(format));
+    }
     let tiff = TiffFile::parse(data, limits)?;
+    let limits = &tiff.decode_limits(data, limits, 10 * 1024)?;
     let (meta, _, _) = build_arw_metadata(data, &tiff, limits)?;
     Ok(meta)
 }
@@ -48,8 +53,13 @@ pub fn decode_arw(
     pulse: &dyn how_far::Pulse,
 ) -> Result<RawImage> {
     pulse.check().map_err(|r| at!(ParseError::from(r)))?;
+    if let format @ (FileFormat::Srf | FileFormat::Sr2) = classify(data) {
+        return Err(unsupported_format(format));
+    }
     let tiff = TiffFile::parse(data, limits)?;
+    let limits = &tiff.decode_limits(data, limits, 10 * 1024)?;
     let (meta, variant, _) = build_arw_metadata(data, &tiff, limits)?;
+    let limits = &limits.after_reserving(meta.xmp_bytes())?;
 
     let bo = tiff.byte_order();
     let w = meta.width as usize;
@@ -181,7 +191,7 @@ fn build_arw_metadata(
 ) -> Result<(RawMetadata, ArwVariant, Option<SonyMetadata>)> {
     let bo = tiff.byte_order();
     let ifd0 = tiff.ifd0();
-    let sony = parse_sony_metadata(data, tiff, limits);
+    let sony = parse_sony_metadata_result(data, tiff, limits).transpose()?;
 
     let make = ifd0
         .ascii_val(data, bo, tags::MAKE)
@@ -268,7 +278,7 @@ fn build_arw_metadata(
             opcode_list_1: Vec::new(),
             opcode_list_2: Vec::new(),
             opcode_list_3: Vec::new(),
-            xmp: extract_xmp(data),
+            xmp: extract_xmp_checked(data, limits)?,
             is_tiled: false,
             tile_width: width,
             tile_height: height,
@@ -482,7 +492,7 @@ fn build_arw_metadata(
         opcode_list_1: Vec::new(),
         opcode_list_2: Vec::new(),
         opcode_list_3: Vec::new(),
-        xmp: extract_xmp(data),
+        xmp: extract_xmp_checked(data, limits)?,
         is_tiled,
         tile_width,
         tile_height,
@@ -862,7 +872,10 @@ fn decode_arw4_ljpeg(
         .checked_mul(h)
         .and_then(|n| n.checked_mul(spp))
         .ok_or_else(|| at!(ParseError::Malformed("ARW 4.0 output overflow".into())))?;
-    let tile_scratch = (tw as u64).saturating_mul(th as u64).saturating_mul(16);
+    let tile_scratch = (tw as u64)
+        .saturating_mul(th as u64)
+        .saturating_mul(16)
+        .saturating_add(crate::ljpeg::HEADER_HEAP_BYTES);
     limits.check_working_memory(
         (total_samples as u64)
             .saturating_mul(2)
