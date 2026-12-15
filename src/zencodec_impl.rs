@@ -169,7 +169,6 @@ static DECODE_DESCRIPTORS: &[PixelFormat] = &[
 
 static RAW_DECODE_CAPABILITIES: DecodeCapabilities = DecodeCapabilities::EMPTY
     .with_incremental(true)
-    .with_exif(true)
     .with_stop(true)
     .with_enforces_max_pixels(true)
     .with_enforces_max_memory(true)

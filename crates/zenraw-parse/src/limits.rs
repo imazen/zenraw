@@ -64,7 +64,7 @@ impl DecodeLimits {
         self
     }
 
-    /// Maximum allowed peak working-set allocation in bytes.
+    /// Maximum size in bytes for a checked sensor allocation.
     #[must_use]
     pub fn with_max_memory_bytes(mut self, bytes: u64) -> Self {
         self.max_memory_bytes = bytes;

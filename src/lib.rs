@@ -374,7 +374,7 @@ pub fn is_raw_file(data: &[u8]) -> bool {
     classify(data).is_raw()
 }
 
-/// Probe a RAW/DNG file's metadata in O(header) time without decoding sensor pixels.
+/// Probe RAW/DNG metadata without decoding sensor pixels.
 pub fn probe(data: &[u8], pulse: Option<&dyn how_far::Pulse>) -> Result<RawInfo> {
     probe_with_limits(data, &DecodeLimits::default(), pulse)
 }

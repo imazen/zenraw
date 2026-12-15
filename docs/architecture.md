@@ -7,8 +7,8 @@
 - **`#![forbid(unsafe_code)]`** across all workspace crates (zero `unsafe`).
 - **Zero subprocesses**: pure in-process Rust parsing and development (no `std::process::Command` in library code).
 - **`#![no_std]` + `alloc`** core across all 4 crates (`std` enabled by default and opt-out via `default-features = false`).
-- **Strict resource limits & fallible allocations**: `DecodeLimits` checked before pixel/bitstream allocation; large buffers use `bytemuck::allocation::try_zeroed_vec`.
-- **Cooperative cancellation & progress**: `how-far` / `enough` (`<= 20 ms` cancellation latency, single-poll stops never swallowed).
+- `DecodeLimits` checks input bytes, geometry and individual buffer sizes. Large sensor and RGB buffers use fallible allocation by default.
+- `how-far` / `enough` provide cooperative cancellation and progress. The qualification test measures a 20 ms checkpoint budget on its 1 MP fixtures.
 - **Traced errors**: `whereat::At<E>` with `define_at_crate_info!()`, `at!()`, `at_crate!()`, and `.map_err_at(...)`.
 - **Zen supply chain**: built on `zenpixels 0.6`, `zencodec 0.2`, `linear-srgb 0.7`, `zentone 0.3`, `zenflate 0.6`, optional `zenjpeg 0.9` (`jpeg`), optional `zenjxl-decoder 0.3` (`jxl`), optional `zenmeta 0.1` (`inventory`), optional `ticoraw 0.2` (`nikon-he`), and internal `archmage` / `magetypes` / `magemath` (never exposed in public signatures).
 
@@ -27,10 +27,10 @@ zenraw (facade + EXIF/XMP/Apple helpers + zencodec 0.2 adapter)
    - Nikon NEF (12/14-bit uncompressed, lossless Huffman, Lossy Type 1 & Type 2 curves, opt-in `nikon-he` via `ticoraw`)
    - Sony ARW (ARW 1.0, ARW 2.x compressed/uncompressed, ARW 4.0 tiled LJPEG-92 Bayer & 15-bit YCbCr, decrypted `SR2SubIFD`)
    - Fujifilm RAF (Bayer & 6×6 X-Trans, uncompressed & 14-bit lossless `"IS"` Golomb-Rice)
-   - Pentax PEF (12/14-bit Huffman `65535` + packed `1`/`32773`)
+   - Pentax PEF (12/14-bit Huffman `65535` and packed uncompressed)
    - Panasonic / Leica RW2 / RWL (`II\x55\x00` V4 rotated-chunk 14-pixel delta + uncompressed)
    - Olympus / OM System ORF (`IIRO` adaptive Rice-Golomb + `IIRS` interlaced 12-bit BE + uncompressed)
-   - Generic TIFF-EP & Leaf `.mos` (`Compression` 1/6/7/99/32773 + `"PKTS"` metadata)
+   - Generic TIFF-EP & Leaf `.mos` (`Compression` 1/6/7/99 + `"PKTS"` metadata)
 2. **`zenraw-cameras`**: Dependency-injected `CameraDb` trait, `BuiltinCameraDb` empirical sensor geometry table (e.g. BGGR overrides for tagless Pentax PEF / Olympus E-M1 bodies), runtime Adobe `.dcp` profile reader (`parse_dcp`), and parametric lens correction descriptors (`DistortionModel`, `VignetteModel`, `TcaModel`).
 3. **`zenraw-develop`**: 12-stage photography development pipeline outputting `zenpixels::PixelBuf` with measured `ExactDepth` (integer modes) or `FloatClaims` (float modes) and `#[attune]` SIMD kernels.
 4. **`zenraw` (root)**: Ergonomic public API (`classify`, `is_raw_file`, `probe`, `probe_with_limits`, `parse_raw`, `decode`, `decode_with_db`), `RawDecodeConfig` builder, `exif` / `xmp` / `apple` metadata helpers, `how-far` multi-stage progress, and optional `zencodec 0.2` adapter (`DNG_FORMAT`, `RAW_FORMAT`, `RawDecoderConfig`, `OrientationHint`, `RawIncremental`, `estimate_decode_resources`, optional `inventory`).
@@ -45,7 +45,7 @@ zenraw (facade + EXIF/XMP/Apple helpers + zencodec 0.2 adapter)
 6. **DNG OpcodeList 3** (`opcodes.rs`): Post-demosaic opcodes including `WarpRectilinear` (Brown-Conrady radial/tangential + per-plane lateral CA) and `WarpFisheye` via 4×4 Catmull-Rom bicubic resampling.
 7. **Highlight Reconstruction** (`highlight.rs`): `Clip`, `Unclip`, or `Reconstruct` (opponent-color `Y, C1, C2` 12-pass Gauss-Seidel chroma diffusion from unclipped boundaries + unclipped-channel luminance recovery).
 8. **Wavelet Denoising** (`denoise.rs`): Optional `DenoiseConfig` (`Off` default, `Auto` via DNG `NoiseProfile` `0xC761`, or manual sigma) — in-place opponent-color 2-level B3 À-Trous wavelet with non-negative Garrote shrinkage.
-9. **DNG 1.7.1 Color Engine** (`color.rs`): Dual-illuminant iterative CCT/mired interpolation, `AnalogBalance`, `CameraCalibration1/2`, `ForwardMatrix1/2` (preferred) or `ColorMatrix1/2` + Bradford chromatic adaptation (single-WB guarantee, cleanly factoring out pre-demosaic WB), `ProfileGainTableMap` (DNG 1.6), `ProfileHueSatMap` & `ProfileLookTable` (3D ProPhoto HSV trilinear LUT), and `BaselineExposure` + user EV.
+9. **DNG 1.7.1 Color Engine** (`color.rs`): Dual-illuminant iterative CCT/mired interpolation, `AnalogBalance`, `CameraCalibration1/2`, `ForwardMatrix1/2` (preferred) or `ColorMatrix1/2` + Bradford chromatic adaptation (single-WB guarantee, cleanly factoring out pre-demosaic WB), `ProfileGainTableMap` (DNG 1.6), `ProfileHueSatMapData1` and `ProfileLookTable` (3D ProPhoto HSV trilinear LUT), and `BaselineExposure` + user EV.
 10. **Gamut Mapping & Tone Curve** (`tone.rs`): `zentone` gamut soft-clip, embedded DNG `ProfileToneCurve` (4097-entry Fritsch-Carlson PCHIP spline) or `zentone` linearized `AgX` / `FilmicSpline` / `Hable` / `Aces`.
 11. **ActiveArea / DefaultCrop & EXIF Orientation** (`orient.rs`): Exact `ActiveArea` + `DefaultCropOrigin`/`Size` crop and EXIF 1..=8 orientation.
 12. **Display Encoding & Claims**: `linear-srgb` SIMD sRGB encoding into `zenpixels::PixelBuf` with measured `ExactDepth` (u8/u16) or `FloatClaims` (f32).

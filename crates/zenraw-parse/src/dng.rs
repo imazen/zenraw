@@ -314,7 +314,7 @@ pub struct RawImage {
     pub data: RawData,
 }
 
-/// Probe DNG header and metadata in O(header) time without decompressing pixels.
+/// Probe DNG metadata without decompressing pixels.
 pub fn probe_dng(data: &[u8], limits: &DecodeLimits) -> Result<RawMetadata> {
     let tiff = TiffFile::parse(data, limits).at()?;
     let (raw_ifd, _) = select_raw_ifd(&tiff, data)?;

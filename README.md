@@ -62,8 +62,8 @@ fn develop_linear(data: &[u8]) -> zenraw::Result<()> {
 
 | `OutputMode` | Pixel format | Channel type | Range & processing |
 |---|---|---|---|
-| `Develop` (default) | `RGB16_SRGB` (or P3 / BT.2020) | `u16` | `[0, 65535]`, full DNG 1.7.1 color + tone curve + transfer |
-| `DevelopU8` | `RGB8_SRGB` (or P3 / BT.2020) | `u8` | `[0, 255]`, full DNG 1.7.1 color + tone curve + transfer |
+| `Develop` (default) | `RGB16_SRGB` (or P3 / BT.2020) | `u16` | `[0, 65535]`, DNG color transform, tone curve and transfer |
+| `DevelopU8` | `RGB8_SRGB` (or P3 / BT.2020) | `u8` | `[0, 255]`, DNG color transform, tone curve and transfer |
 | `Linear` | `RGBF32_LINEAR` | `f32` | Scene-referred linear RGB clamped to `[0.0, 1.0]` |
 | `LinearExtended` | `RGBF32_LINEAR` | `f32` | Unclamped scene-referred linear RGB (preserves HDR `>1.0` & wide-gamut negatives) |
 | `CameraRaw` | `RGBF32_LINEAR` (unknown primaries) | `f32` | Demosaiced camera-space linear values (no WB, matrix, or tone curve) |
@@ -72,7 +72,7 @@ Access decoded samples via `output.pixels()` (`&zenpixels::PixelBuf`), `output.i
 
 ## Supported formats
 
-All format parsers are pure Rust inside [`zenraw-parse`](https://github.com/imazen/zenraw/tree/main/crates/zenraw-parse), verified bit-exact (0-LSB) on raw sensor output against LibRaw 0.22.3 across real camera corpora (detection operates on container bytes, not file extensions):
+The pure-Rust parsers in [`zenraw-parse`](https://github.com/imazen/zenraw/tree/main/crates/zenraw-parse) detect formats from container bytes. The LibRaw 0.22.3 oracle checks raw sensor samples at 0 LSB on its supported fixtures and checks developed images for overall channel balance.
 
 | Format | Extensions | Decoded variants |
 |---|---|---|
@@ -81,9 +81,9 @@ All format parsers are pure Rust inside [`zenraw-parse`](https://github.com/imaz
 | **Nikon** | `.nef`, `.nrw` | 12/14-bit uncompressed, Lossy1/Lossy2, Lossless Huffman; opt-in Nikon High Efficiency HE/HE\* (`nikon-he` feature, disabled by default) |
 | **Sony** | `.arw`, `.srf`, `.sr2` | ARW 1.0 (DSLR-A100), ARW 2.x 12/14-bit lossy & uncompressed, ARW 4.0 lossless tiled Bayer & YCbCr, encrypted SR2SubIFD |
 | **Fujifilm** | `.raf` | 12/14-bit uncompressed Bayer & X-Trans I/II, lossless compressed IS X-Trans III/IV |
-| **Panasonic / Leica** | `.rw2`, `.rwl` | 12/14-bit v4/v5 block compressed, all 4 Bayer phases |
+| **Panasonic / Leica** | `.rw2`, `.rwl` | V4 block compression and packed or unpacked sensor samples |
 | **Olympus / OM System** | `.orf` | 12-bit interlaced (`IIRS`) and 12-bit predictive compressed (`IIRO`) |
-| **Pentax** | `.pef` | 12/14-bit packed, PackBits, and lossless Huffman |
+| **Pentax** | `.pef` | 12/14-bit packed and lossless Huffman |
 | **TIFF-EP / Leaf** | `.tif`, `.mos` | Generic ISO 12234-2 CFA TIFF-EP and Leaf Aptus `.mos` (PKTS MakerNote) |
 
 ## Workspace architecture
@@ -110,9 +110,9 @@ All format parsers are pure Rust inside [`zenraw-parse`](https://github.com/imaz
 
 ## Progress, cancellation, errors & resource limits
 
-- **Cooperative cancellation (`how-far`):** `probe`, `parse_raw`, `decode`, and `zencodec` jobs accept `Option<&dyn how_far::Pulse>` (pass `None` or wrap any `enough::Stop` via `how_far::StopOnly::borrowed(&stop)`). Checkpoints are audited with `how-far-really` for **≤ 20 ms** worst-case cancellation latency across 1 MP Bayer and X-Trans pipelines.
+- Native `probe`, `parse_raw` and `decode` accept `Option<&dyn how_far::Pulse>`. Pass `None` or adapt an `enough::Stop` with `how_far::StopOnly::borrowed(&stop)`. Codec jobs accept a shared pulse. The `how-far-really` test applies a 20 ms checkpoint budget to its 1 MP Bayer and X-Trans fixtures.
 - **Location-traced errors (`whereat`):** Fallible calls return `Result<T, whereat::At<RawError>>`. `RawError` is `#[non_exhaustive]`, implements `enough::AsStopReason`, and (with `zencodec`) maps to `zencodec::ErrorCategory` via `At<zencodec::CodecError>`.
-- **Resource limits & fallible allocations:** `DecodeLimits` / `RawDecodeConfig` enforce `max_input_bytes`, `max_pixels` (default 200 MP), `max_memory_bytes` / `max_decode_bytes` (default 1 GiB), and IFD depth/count caps up front before allocating. Large sensor and RGB buffers use fallible `bytemuck::allocation::try_zeroed_vec`, returning `RawError::OutOfMemory` instead of aborting.
+- `DecodeLimits` / `RawDecodeConfig` cap input bytes, image dimensions, pixels (default 200 MP) and IFD depth/count. The 1 GiB default memory limit is checked against the sensor allocation and the RGB working buffer individually. Total peak memory depends on the format, development options and dependency scratch space. Large sensor and RGB buffers use fallible allocation by default.
 
 ```rust,no_run
 use zenraw::{decode, RawDecodeConfig, RawError, RawLimitKind};
@@ -138,10 +138,11 @@ fn decode_bounded(data: &[u8]) -> Result<(), String> {
 ## `zencodec` integration
 
 With `--features zencodec`, `RawDecoderConfig` implements `zencodec::decode::DecoderConfig` for `DNG_FORMAT` and `RAW_FORMAT`, supporting:
-- O(header) `probe` and `output_info`, `OrientationHint` (`Preserve` default, `Correct`, `ExactTransform`, `CorrectAndTransform`)
+- Metadata-only `probe` and `output_info`, with `OrientationHint` (`Preserve` default, `Correct`, `ExactTransform`, `CorrectAndTransform`)
 - `push_decoder` and whole-file `dyn_incremental_decoder` with preflight admission and pixel-exact parity with one-shot decode
 - `heaptrack`-calibrated `estimate_decode_resources` (~30 B/px + 4 MiB fixed overhead, serial threading)
 - Optional `DecodeJob::inventory` (`--features inventory`)
+- For camera EXIF fields, use the native `zenraw::exif::read_metadata` helper with `--features exif`.
 
 <!-- crates.io:skip-start -->
 ## Benchmarks
