@@ -82,6 +82,17 @@ impl RawDecodeConfig {
         Self::default()
     }
 
+    /// Use the fast development preset with the default decode limits.
+    ///
+    /// See [`DevelopConfig::fast`] for the highlight and tone settings.
+    #[must_use]
+    pub fn fast() -> Self {
+        Self {
+            develop: DevelopConfig::fast(),
+            ..Self::default()
+        }
+    }
+
     #[must_use]
     pub fn with_demosaic(mut self, method: DemosaicMethod) -> Self {
         self.develop = self.develop.with_demosaic(method);

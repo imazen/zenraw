@@ -141,6 +141,17 @@ impl DevelopConfig {
         Self::default()
     }
 
+    /// Use highlight clipping and a linear tone response before the output transfer.
+    ///
+    /// This preset skips opponent-color reconstruction and tone curves, including
+    /// an embedded DNG profile curve. Builders can override either choice.
+    #[must_use]
+    pub fn fast() -> Self {
+        Self::new()
+            .with_highlight_mode(HighlightMode::Clip)
+            .with_tone_curve(ToneCurveMode::None)
+    }
+
     #[must_use]
     pub fn with_demosaic(mut self, method: DemosaicMethod) -> Self {
         self.demosaic = method;

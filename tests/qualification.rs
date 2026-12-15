@@ -12,7 +12,7 @@ mod support;
 use support::dng_builder::{self, Entry, build_tiff};
 use zenraw::{
     CfaPattern, DecodeLimits, DemosaicMethod, DenoiseConfig, FileFormat, HighlightMode, OutputMode,
-    RawData, RawDecodeConfig, SensorLayout, decode,
+    RawData, RawDecodeConfig, SensorLayout, ToneCurveMode, decode,
 };
 
 fn rationals(tag: u16, pairs: &[(u32, u32)]) -> Entry {
@@ -237,6 +237,30 @@ fn make_gradient_bayer_strip(w: u32, h: u32) -> Vec<u8> {
         }
     }
     strip
+}
+
+#[test]
+fn fast_preset_matches_the_explicit_develop_settings() {
+    let (w, h) = (32, 28);
+    let input = build_calibrated_dng(w, h, &make_gradient_bayer_strip(w, h), vec![]);
+    let explicit = RawDecodeConfig::new()
+        .with_highlight_mode(HighlightMode::Clip)
+        .with_tone_curve(ToneCurveMode::None);
+    let default = decode(&input, &RawDecodeConfig::new(), None).unwrap();
+    let fast = decode(&input, &RawDecodeConfig::fast(), None).unwrap();
+    let explicit = decode(&input, &explicit, None).unwrap();
+    let fast_pixels = fast.pixels();
+    let fast_rgb = fast_pixels.as_contiguous_samples::<u16>().unwrap();
+    assert_eq!(fast_pixels.format(), default.pixels().format());
+    assert_eq!((fast_pixels.width(), fast_pixels.height()), (w, h));
+    assert_eq!(
+        fast_rgb,
+        explicit.pixels().as_contiguous_samples::<u16>().unwrap()
+    );
+    assert_ne!(
+        fast_rgb,
+        default.pixels().as_contiguous_samples::<u16>().unwrap()
+    );
 }
 
 /// Build an OpcodeList1 blob containing a single `ScalePerRow` (ID 12) opcode scaling all rows by 0.5.

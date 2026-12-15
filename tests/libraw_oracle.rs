@@ -674,7 +674,6 @@ fn real_phase5_rw2_orf_oracle_vs_libraw_0_22_3() {
     );
 }
 
-#[cfg(feature = "nikon-he")]
 fn sha256_hex_u16_le(samples: &[u16]) -> String {
     const K: [u32; 64] = [
         0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4,
@@ -759,6 +758,40 @@ fn sha256_hex_u16_le(samples: &[u16]) -> String {
         let _ = write!(&mut out, "{word:08x}");
     }
     out
+}
+
+#[test]
+fn real_fast_develop_pixel_hashes() {
+    if std::env::var("ZENRAW_ORACLE_TEST").ok().as_deref() != Some("1") {
+        return;
+    }
+
+    let corpus = corpus_dir();
+    let cases = [
+        (
+            "nef/nikon_d70_12bit.nef",
+            (3040, 2014),
+            "a5332f024ab236440e958848f9398bbcefcaeac1c213de2c046d17dc82e7015e",
+        ),
+        (
+            "dng/leica_m9_8bit_lut.dng",
+            (5212, 3468),
+            "b7df028b184f55ea94889bd1ddff03e7bfde8bd7f83b5d3fddc974794abe1bb9",
+        ),
+        (
+            "raf/fuji_xe2_xtrans2_14bit_uncomp.raf",
+            (4896, 3264),
+            "67073e1c59f97959718fc474673bab22c92703aa7b328d770b5d6099191befe0",
+        ),
+    ];
+    for (file, dimensions, hash) in cases {
+        let input = std::fs::read(corpus.join(file)).unwrap_or_else(|err| panic!("{file}: {err}"));
+        let output = decode(&input, &RawDecodeConfig::fast(), None).unwrap();
+        let pixels = output.pixels();
+        assert_eq!((pixels.width(), pixels.height()), dimensions, "{file}");
+        let rgb = pixels.as_contiguous_samples::<u16>().expect("RGB16");
+        assert_eq!(sha256_hex_u16_le(rgb), hash, "{file}");
+    }
 }
 
 #[test]
