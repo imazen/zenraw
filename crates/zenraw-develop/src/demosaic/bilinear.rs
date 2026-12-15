@@ -24,7 +24,7 @@ pub fn demosaic_bayer_bilinear(
     ];
 
     for row in 0..height {
-        if (row & 31) == 0 {
+        if (row & 7) == 0 {
             pulse.check().map_err(|r| at!(DevelopError::from(r)))?;
         }
         let r_row_has_red = tile[row & 1][0] == R || tile[row & 1][1] == R;
