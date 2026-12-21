@@ -45,7 +45,7 @@ fn alloc_pref_from_zencodec(p: zencodec::resources::AllocPreference) -> AllocPre
 /// `ImageFormatDefinition` for Adobe DNG files.
 pub static DNG_FORMAT: ImageFormatDefinition = ImageFormatDefinition::new(
     "dng",
-    None,
+    Some(ImageFormat::Dng),
     "Digital Negative",
     "dng",
     &["dng"],
@@ -62,7 +62,7 @@ pub static DNG_FORMAT: ImageFormatDefinition = ImageFormatDefinition::new(
 /// `ImageFormatDefinition` for camera RAW files.
 pub static RAW_FORMAT: ImageFormatDefinition = ImageFormatDefinition::new(
     "raw",
-    None,
+    Some(ImageFormat::Raw),
     "Camera RAW",
     "raw",
     &[
@@ -74,7 +74,7 @@ pub static RAW_FORMAT: ImageFormatDefinition = ImageFormatDefinition::new(
     false,
     true,
     true,
-    16,
+    1024,
     detect_raw,
 );
 
@@ -89,9 +89,9 @@ fn detect_raw(data: &[u8]) -> bool {
 
 fn detect_format(data: &[u8]) -> ImageFormat {
     if detect_dng(data) {
-        ImageFormat::Custom(&DNG_FORMAT)
+        DNG_FORMAT.to_image_format()
     } else {
-        ImageFormat::Custom(&RAW_FORMAT)
+        RAW_FORMAT.to_image_format()
     }
 }
 
@@ -215,10 +215,7 @@ impl zencodec::decode::DecoderConfig for RawDecoderConfig {
     type Job<'a> = RawDecodeJob;
 
     fn formats() -> &'static [ImageFormat] {
-        static FORMATS: [ImageFormat; 2] = [
-            ImageFormat::Custom(&DNG_FORMAT),
-            ImageFormat::Custom(&RAW_FORMAT),
-        ];
+        static FORMATS: [ImageFormat; 2] = [ImageFormat::Dng, ImageFormat::Raw];
         &FORMATS
     }
 

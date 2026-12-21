@@ -135,7 +135,10 @@ pub fn classify(data: &[u8]) -> FileFormat {
         if let Some(vendor) = classify_vendor_tiff_classic(data, is_tiff_be) {
             return vendor;
         }
-        return FileFormat::TiffRaw;
+        if is_tiff_raw_classic(data, is_tiff_be) {
+            return FileFormat::TiffRaw;
+        }
+        return FileFormat::Unknown;
     }
 
     // BigTIFF (magic 43)
@@ -145,7 +148,10 @@ pub fn classify(data: &[u8]) -> FileFormat {
         if has_dng_version_bigtiff(data, is_bigtiff_be) {
             return FileFormat::Dng;
         }
-        return FileFormat::TiffRaw;
+        if is_tiff_raw_bigtiff(data, is_bigtiff_be) {
+            return FileFormat::TiffRaw;
+        }
+        return FileFormat::Unknown;
     }
 
     // Olympus ORF ("IIRO" / "IIRS")
@@ -407,4 +413,526 @@ fn has_dng_version_bigtiff(data: &[u8], be: bool) -> bool {
         }
     }
     false
+}
+
+fn read_u16(data: &[u8], off: usize, be: bool) -> Option<u16> {
+    let b: [u8; 2] = data.get(off..off.checked_add(2)?)?.try_into().ok()?;
+    Some(if be {
+        u16::from_be_bytes(b)
+    } else {
+        u16::from_le_bytes(b)
+    })
+}
+
+fn read_u32(data: &[u8], off: usize, be: bool) -> Option<u32> {
+    let b: [u8; 4] = data.get(off..off.checked_add(4)?)?.try_into().ok()?;
+    Some(if be {
+        u32::from_be_bytes(b)
+    } else {
+        u32::from_le_bytes(b)
+    })
+}
+
+fn read_u64(data: &[u8], off: usize, be: bool) -> Option<u64> {
+    let b: [u8; 8] = data.get(off..off.checked_add(8)?)?.try_into().ok()?;
+    Some(if be {
+        u64::from_be_bytes(b)
+    } else {
+        u64::from_le_bytes(b)
+    })
+}
+
+const fn is_raw_photometric(photo: u16) -> bool {
+    matches!(
+        photo,
+        crate::tags::PHOTOMETRIC_CFA | crate::tags::PHOTOMETRIC_LINEAR_RAW
+    )
+}
+
+const fn is_raw_compression(comp: u16) -> bool {
+    matches!(
+        comp,
+        crate::tags::COMPRESSION_LEAF_KODAK_JPEG
+            | crate::tags::COMPRESSION_SONY_ARW2
+            | crate::tags::COMPRESSION_NIKON_NEF
+            | crate::tags::COMPRESSION_NIKON_HE
+            | crate::tags::COMPRESSION_PENTAX_HUFFMAN
+    )
+}
+
+struct IfdRawSignals {
+    has_raw_indicator: bool,
+    sub_ifds: [u64; 8],
+    sub_ifd_count: usize,
+    has_unreadable_sub_ifd: bool,
+    next_ifd: u64,
+}
+
+fn inspect_classic_ifd(data: &[u8], be: bool, ifd_off: usize) -> Option<IfdRawSignals> {
+    let count = usize::from(read_u16(data, ifd_off, be)?);
+    let entries_start = ifd_off.checked_add(2)?;
+    let max_entries = ((data.len().saturating_sub(entries_start)) / 12)
+        .min(count)
+        .min(512);
+
+    let mut signals = IfdRawSignals {
+        has_raw_indicator: false,
+        sub_ifds: [0; 8],
+        sub_ifd_count: 0,
+        has_unreadable_sub_ifd: false,
+        next_ifd: 0,
+    };
+
+    for i in 0..max_entries {
+        let e = entries_start + i * 12;
+        let tag = read_u16(data, e, be)?;
+        let dtype = read_u16(data, e + 2, be)?;
+        let cnt = read_u32(data, e + 4, be)? as usize;
+
+        match tag {
+            crate::tags::DNG_VERSION
+            | crate::tags::DNG_PRIVATE_DATA
+            | crate::tags::CFA_REPEAT_PATTERN_DIM
+            | crate::tags::CFA_PATTERN
+            | crate::tags::LEAF_MOS_METADATA => {
+                signals.has_raw_indicator = true;
+            }
+            crate::tags::PHOTOMETRIC_INTERPRETATION if dtype == 3 && cnt >= 1 => {
+                if read_u16(data, e + 8, be).is_some_and(is_raw_photometric) {
+                    signals.has_raw_indicator = true;
+                }
+            }
+            crate::tags::COMPRESSION if dtype == 3 && cnt >= 1 => {
+                if read_u16(data, e + 8, be).is_some_and(is_raw_compression) {
+                    signals.has_raw_indicator = true;
+                }
+            }
+            crate::tags::SUB_IFDS if matches!(dtype, 4 | 13) && cnt >= 1 => {
+                if cnt == 1 {
+                    if let Some(off) = read_u32(data, e + 8, be) {
+                        if signals.sub_ifd_count < signals.sub_ifds.len() {
+                            signals.sub_ifds[signals.sub_ifd_count] = u64::from(off);
+                            signals.sub_ifd_count += 1;
+                        } else {
+                            signals.has_unreadable_sub_ifd = true;
+                        }
+                    }
+                } else if let Some(arr_off) = read_u32(data, e + 8, be) {
+                    let to_read = cnt.min(signals.sub_ifds.len() - signals.sub_ifd_count);
+                    if cnt > to_read {
+                        signals.has_unreadable_sub_ifd = true;
+                    }
+                    let Ok(arr_off_usize) = usize::try_from(arr_off) else {
+                        signals.has_unreadable_sub_ifd = true;
+                        continue;
+                    };
+                    for j in 0..to_read {
+                        let Some(elem_off) =
+                            j.checked_mul(4).and_then(|d| arr_off_usize.checked_add(d))
+                        else {
+                            signals.has_unreadable_sub_ifd = true;
+                            break;
+                        };
+                        if let Some(off) = read_u32(data, elem_off, be) {
+                            signals.sub_ifds[signals.sub_ifd_count] = u64::from(off);
+                            signals.sub_ifd_count += 1;
+                        } else {
+                            signals.has_unreadable_sub_ifd = true;
+                            break;
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    if count <= 512
+        && let Some(next_off) = count
+            .checked_mul(12)
+            .and_then(|delta| entries_start.checked_add(delta))
+        && let Some(next) = read_u32(data, next_off, be)
+    {
+        signals.next_ifd = u64::from(next);
+    }
+
+    Some(signals)
+}
+
+/// Returns `true` only when a Classic TIFF carries camera RAW indicators
+/// (CFA/LinearRaw photometric, CFA pattern tags, Leaf MOS metadata, RAW
+/// compression methods, `DNGPrivateData`, or `SubIFDs` containing RAW
+/// indicators or lying beyond a truncated header probe).
+///
+/// Ordinary baseline RGB/Gray/RGBA/Palette/CMYK/YCbCr TIFFs return `false`.
+fn is_tiff_raw_classic(data: &[u8], be: bool) -> bool {
+    let Some(first_ifd) = read_u32(data, 4, be) else {
+        return false;
+    };
+    let mut visited = [0u64; 8];
+    let mut visited_count = 0usize;
+    let mut cur = u64::from(first_ifd);
+    let mut saw_unreadable_sub_ifd = false;
+
+    while cur != 0 && visited_count < visited.len() {
+        if visited[..visited_count].contains(&cur) {
+            break;
+        }
+        visited[visited_count] = cur;
+        visited_count += 1;
+
+        let Ok(off) = usize::try_from(cur) else {
+            break;
+        };
+        let Some(signals) = inspect_classic_ifd(data, be, off) else {
+            break;
+        };
+        if signals.has_raw_indicator {
+            return true;
+        }
+        if signals.has_unreadable_sub_ifd {
+            saw_unreadable_sub_ifd = true;
+        }
+        for &sub_off in &signals.sub_ifds[..signals.sub_ifd_count] {
+            if sub_off == 0 {
+                continue;
+            }
+            if let Ok(sub_usize) = usize::try_from(sub_off)
+                && let Some(sub_sig) = inspect_classic_ifd(data, be, sub_usize)
+            {
+                if sub_sig.has_raw_indicator {
+                    return true;
+                }
+            } else {
+                saw_unreadable_sub_ifd = true;
+            }
+        }
+        cur = signals.next_ifd;
+    }
+
+    saw_unreadable_sub_ifd
+}
+
+fn inspect_bigtiff_ifd(data: &[u8], be: bool, ifd_off: usize) -> Option<IfdRawSignals> {
+    let count_u64 = read_u64(data, ifd_off, be)?;
+    let entries_start = ifd_off.checked_add(8)?;
+    let count = usize::try_from(count_u64).unwrap_or(usize::MAX);
+    let max_entries = ((data.len().saturating_sub(entries_start)) / 20)
+        .min(count)
+        .min(512);
+
+    let mut signals = IfdRawSignals {
+        has_raw_indicator: false,
+        sub_ifds: [0; 8],
+        sub_ifd_count: 0,
+        has_unreadable_sub_ifd: false,
+        next_ifd: 0,
+    };
+
+    for i in 0..max_entries {
+        let e = entries_start + i * 20;
+        let tag = read_u16(data, e, be)?;
+        let dtype = read_u16(data, e + 2, be)?;
+        let cnt = usize::try_from(read_u64(data, e + 4, be)?).unwrap_or(usize::MAX);
+
+        match tag {
+            crate::tags::DNG_VERSION
+            | crate::tags::DNG_PRIVATE_DATA
+            | crate::tags::CFA_REPEAT_PATTERN_DIM
+            | crate::tags::CFA_PATTERN
+            | crate::tags::LEAF_MOS_METADATA => {
+                signals.has_raw_indicator = true;
+            }
+            crate::tags::PHOTOMETRIC_INTERPRETATION if dtype == 3 && cnt >= 1 => {
+                if read_u16(data, e + 12, be).is_some_and(is_raw_photometric) {
+                    signals.has_raw_indicator = true;
+                }
+            }
+            crate::tags::COMPRESSION if dtype == 3 && cnt >= 1 => {
+                if read_u16(data, e + 12, be).is_some_and(is_raw_compression) {
+                    signals.has_raw_indicator = true;
+                }
+            }
+            crate::tags::SUB_IFDS if matches!(dtype, 4 | 13 | 16 | 18) && cnt >= 1 => {
+                let elem_size = if matches!(dtype, 16 | 18) { 8 } else { 4 };
+                if cnt == 1 {
+                    let off = if elem_size == 8 {
+                        read_u64(data, e + 12, be)
+                    } else {
+                        read_u32(data, e + 12, be).map(u64::from)
+                    };
+                    if let Some(off) = off {
+                        if signals.sub_ifd_count < signals.sub_ifds.len() {
+                            signals.sub_ifds[signals.sub_ifd_count] = off;
+                            signals.sub_ifd_count += 1;
+                        } else {
+                            signals.has_unreadable_sub_ifd = true;
+                        }
+                    }
+                } else if let Some(arr_off) = read_u64(data, e + 12, be) {
+                    let to_read = cnt.min(signals.sub_ifds.len() - signals.sub_ifd_count);
+                    if cnt > to_read {
+                        signals.has_unreadable_sub_ifd = true;
+                    }
+                    let Ok(arr_off_usize) = usize::try_from(arr_off) else {
+                        signals.has_unreadable_sub_ifd = true;
+                        continue;
+                    };
+                    for j in 0..to_read {
+                        let Some(elem_off) = j
+                            .checked_mul(elem_size)
+                            .and_then(|d| arr_off_usize.checked_add(d))
+                        else {
+                            signals.has_unreadable_sub_ifd = true;
+                            break;
+                        };
+                        let off = if elem_size == 8 {
+                            read_u64(data, elem_off, be)
+                        } else {
+                            read_u32(data, elem_off, be).map(u64::from)
+                        };
+                        if let Some(off) = off {
+                            signals.sub_ifds[signals.sub_ifd_count] = off;
+                            signals.sub_ifd_count += 1;
+                        } else {
+                            signals.has_unreadable_sub_ifd = true;
+                            break;
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    if count <= 512
+        && let Some(next_off) = count
+            .checked_mul(20)
+            .and_then(|delta| entries_start.checked_add(delta))
+        && let Some(next) = read_u64(data, next_off, be)
+    {
+        signals.next_ifd = next;
+    }
+
+    Some(signals)
+}
+
+fn is_tiff_raw_bigtiff(data: &[u8], be: bool) -> bool {
+    if read_u16(data, 4, be) != Some(8) {
+        return false;
+    }
+    let Some(first_ifd) = read_u64(data, 8, be) else {
+        return false;
+    };
+    let mut visited = [0u64; 8];
+    let mut visited_count = 0usize;
+    let mut cur = first_ifd;
+    let mut saw_unreadable_sub_ifd = false;
+
+    while cur != 0 && visited_count < visited.len() {
+        if visited[..visited_count].contains(&cur) {
+            break;
+        }
+        visited[visited_count] = cur;
+        visited_count += 1;
+
+        let Ok(off) = usize::try_from(cur) else {
+            break;
+        };
+        let Some(signals) = inspect_bigtiff_ifd(data, be, off) else {
+            break;
+        };
+        if signals.has_raw_indicator {
+            return true;
+        }
+        if signals.has_unreadable_sub_ifd {
+            saw_unreadable_sub_ifd = true;
+        }
+        for &sub_off in &signals.sub_ifds[..signals.sub_ifd_count] {
+            if sub_off == 0 {
+                continue;
+            }
+            if let Ok(sub_usize) = usize::try_from(sub_off)
+                && let Some(sub_sig) = inspect_bigtiff_ifd(data, be, sub_usize)
+            {
+                if sub_sig.has_raw_indicator {
+                    return true;
+                }
+            } else {
+                saw_unreadable_sub_ifd = true;
+            }
+        }
+        cur = signals.next_ifd;
+    }
+
+    saw_unreadable_sub_ifd
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alloc::vec;
+    use alloc::vec::Vec;
+
+    fn classic_tiff_le(entries: &[(u16, u16, u32, [u8; 4])]) -> Vec<u8> {
+        let mut out = Vec::new();
+        out.extend_from_slice(b"II");
+        out.extend_from_slice(&42u16.to_le_bytes());
+        out.extend_from_slice(&8u32.to_le_bytes());
+        out.extend_from_slice(&(entries.len() as u16).to_le_bytes());
+        for &(tag, dtype, count, val) in entries {
+            out.extend_from_slice(&tag.to_le_bytes());
+            out.extend_from_slice(&dtype.to_le_bytes());
+            out.extend_from_slice(&count.to_le_bytes());
+            out.extend_from_slice(&val);
+        }
+        out.extend_from_slice(&0u32.to_le_bytes());
+        out
+    }
+
+    fn short_val_le(v: u16) -> [u8; 4] {
+        let b = v.to_le_bytes();
+        [b[0], b[1], 0, 0]
+    }
+
+    #[test]
+    fn baseline_non_raw_tiffs_are_not_classified_as_tiff_raw() {
+        // Minimal baseline RGB8 TIFF (Photometric = 2, Compression = 1)
+        let rgb_tiff = classic_tiff_le(&[
+            (crate::tags::IMAGE_WIDTH, 4, 1, 4u32.to_le_bytes()),
+            (crate::tags::IMAGE_LENGTH, 4, 1, 4u32.to_le_bytes()),
+            (crate::tags::BITS_PER_SAMPLE, 3, 1, short_val_le(8)),
+            (crate::tags::COMPRESSION, 3, 1, short_val_le(1)),
+            (
+                crate::tags::PHOTOMETRIC_INTERPRETATION,
+                3,
+                1,
+                short_val_le(crate::tags::PHOTOMETRIC_RGB),
+            ),
+            (crate::tags::SAMPLES_PER_PIXEL, 3, 1, short_val_le(3)),
+        ]);
+        assert_eq!(classify(&rgb_tiff), FileFormat::Unknown);
+        assert!(!classify(&rgb_tiff).is_raw());
+
+        // Minimal baseline Grayscale 16-bit LZW TIFF (Photometric = 1, Compression = 5)
+        let gray_tiff = classic_tiff_le(&[
+            (crate::tags::IMAGE_WIDTH, 4, 1, 8u32.to_le_bytes()),
+            (crate::tags::IMAGE_LENGTH, 4, 1, 8u32.to_le_bytes()),
+            (crate::tags::BITS_PER_SAMPLE, 3, 1, short_val_le(16)),
+            (crate::tags::COMPRESSION, 3, 1, short_val_le(5)),
+            (
+                crate::tags::PHOTOMETRIC_INTERPRETATION,
+                3,
+                1,
+                short_val_le(crate::tags::PHOTOMETRIC_BLACK_IS_ZERO),
+            ),
+            (crate::tags::SAMPLES_PER_PIXEL, 3, 1, short_val_le(1)),
+        ]);
+        assert_eq!(classify(&gray_tiff), FileFormat::Unknown);
+
+        // Bare 8-byte TIFF header with no IFD
+        let bare_tiff = b"II\x2a\x00\x08\x00\x00\x00";
+        assert_eq!(classify(bare_tiff), FileFormat::Unknown);
+
+        // Minimal BigTIFF RGB (no DNG/CFA/RAW tags)
+        let mut bigtiff = Vec::new();
+        bigtiff.extend_from_slice(b"II");
+        bigtiff.extend_from_slice(&43u16.to_le_bytes());
+        bigtiff.extend_from_slice(&8u16.to_le_bytes());
+        bigtiff.extend_from_slice(&0u16.to_le_bytes());
+        bigtiff.extend_from_slice(&16u64.to_le_bytes());
+        bigtiff.extend_from_slice(&2u64.to_le_bytes()); // 2 entries
+        // Photometric = RGB (2)
+        bigtiff.extend_from_slice(&crate::tags::PHOTOMETRIC_INTERPRETATION.to_le_bytes());
+        bigtiff.extend_from_slice(&3u16.to_le_bytes());
+        bigtiff.extend_from_slice(&1u64.to_le_bytes());
+        bigtiff.extend_from_slice(&2u16.to_le_bytes());
+        bigtiff.extend_from_slice(&[0u8; 6]);
+        // Compression = Uncompressed (1)
+        bigtiff.extend_from_slice(&crate::tags::COMPRESSION.to_le_bytes());
+        bigtiff.extend_from_slice(&3u16.to_le_bytes());
+        bigtiff.extend_from_slice(&1u64.to_le_bytes());
+        bigtiff.extend_from_slice(&1u16.to_le_bytes());
+        bigtiff.extend_from_slice(&[0u8; 6]);
+        bigtiff.extend_from_slice(&0u64.to_le_bytes());
+        assert_eq!(classify(&bigtiff), FileFormat::Unknown);
+    }
+
+    #[test]
+    fn pyramidal_rgb_tiff_with_rgb_subifd_is_not_classified_as_tiff_raw() {
+        // IFD0 at offset 8 (2 entries: Photometric=RGB, SubIFDs -> offset 38)
+        let sub_off = 8u32 + 2 + 2 * 12 + 4;
+        let mut out = classic_tiff_le(&[
+            (
+                crate::tags::PHOTOMETRIC_INTERPRETATION,
+                3,
+                1,
+                short_val_le(crate::tags::PHOTOMETRIC_RGB),
+            ),
+            (crate::tags::SUB_IFDS, 4, 1, sub_off.to_le_bytes()),
+        ]);
+        assert_eq!(out.len(), sub_off as usize);
+        // SubIFD: 1 entry (Photometric=RGB)
+        out.extend_from_slice(&1u16.to_le_bytes());
+        out.extend_from_slice(&crate::tags::PHOTOMETRIC_INTERPRETATION.to_le_bytes());
+        out.extend_from_slice(&3u16.to_le_bytes());
+        out.extend_from_slice(&1u32.to_le_bytes());
+        out.extend_from_slice(&short_val_le(crate::tags::PHOTOMETRIC_RGB));
+        out.extend_from_slice(&0u32.to_le_bytes());
+
+        assert_eq!(classify(&out), FileFormat::Unknown);
+    }
+
+    #[test]
+    fn tiff_ep_cfa_and_subifd_cfa_and_leaf_mos_classify_as_tiff_raw() {
+        // Direct CFA IFD0
+        let cfa = classic_tiff_le(&[(
+            crate::tags::PHOTOMETRIC_INTERPRETATION,
+            3,
+            1,
+            short_val_le(crate::tags::PHOTOMETRIC_CFA),
+        )]);
+        assert_eq!(classify(&cfa), FileFormat::TiffRaw);
+
+        // Leaf MOS metadata tag
+        let mos = classic_tiff_le(&[(crate::tags::LEAF_MOS_METADATA, 7, 4, *b"PKTS")]);
+        assert_eq!(classify(&mos), FileFormat::TiffRaw);
+
+        // Thumbnail IFD0 pointing to CFA SubIFD
+        let sub_off = 8u32 + 2 + 2 * 12 + 4;
+        let mut sub_cfa = classic_tiff_le(&[
+            (
+                crate::tags::PHOTOMETRIC_INTERPRETATION,
+                3,
+                1,
+                short_val_le(crate::tags::PHOTOMETRIC_RGB),
+            ),
+            (crate::tags::SUB_IFDS, 4, 1, sub_off.to_le_bytes()),
+        ]);
+        sub_cfa.extend_from_slice(&1u16.to_le_bytes());
+        sub_cfa.extend_from_slice(&crate::tags::PHOTOMETRIC_INTERPRETATION.to_le_bytes());
+        sub_cfa.extend_from_slice(&3u16.to_le_bytes());
+        sub_cfa.extend_from_slice(&1u32.to_le_bytes());
+        sub_cfa.extend_from_slice(&short_val_le(crate::tags::PHOTOMETRIC_CFA));
+        sub_cfa.extend_from_slice(&0u32.to_le_bytes());
+        assert_eq!(classify(&sub_cfa), FileFormat::TiffRaw);
+
+        // Truncated prefix where SubIFD offset lies past buffer (e.g. 1024-byte probe)
+        let prefix_sub = classic_tiff_le(&[
+            (
+                crate::tags::PHOTOMETRIC_INTERPRETATION,
+                3,
+                1,
+                short_val_le(crate::tags::PHOTOMETRIC_RGB),
+            ),
+            (crate::tags::SUB_IFDS, 4, 1, 65536u32.to_le_bytes()),
+        ]);
+        assert_eq!(classify(&prefix_sub), FileFormat::TiffRaw);
+
+        // Crafted self-looping IFD chain must terminate cleanly without panic
+        let mut loop_tiff = vec![b'I', b'I', 42, 0, 8, 0, 0, 0, 0, 0, 8, 0, 0, 0];
+        assert_eq!(classify(&loop_tiff), FileFormat::Unknown);
+        loop_tiff[4..8].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert_eq!(classify(&loop_tiff), FileFormat::Unknown);
+    }
 }

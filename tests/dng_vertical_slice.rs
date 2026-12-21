@@ -673,3 +673,195 @@ fn parser_limit_includes_metadata_and_sensor_at_the_same_time() {
     assert_eq!(raw.metadata.xmp.as_deref(), Some(xmp.as_str()));
     assert!(matches!(raw.data, RawData::U16(samples) if samples == vec![0x2020; (w*h) as usize]));
 }
+
+#[test]
+fn non_raw_baseline_tiff_is_rejected_by_classify_and_is_raw_file() {
+    let strip = vec![128u8; 4 * 4 * 3];
+    let rgb_tiff = build_tiff(
+        vec![
+            dng_builder::long(0x0100, 4),
+            dng_builder::long(0x0101, 4),
+            shorts(0x0102, &[8, 8, 8]),
+            dng_builder::short(0x0103, 1), // Uncompressed
+            dng_builder::short(0x0106, 2), // RGB
+            dng_builder::long(0x0111, 0),
+            dng_builder::short(0x0115, 3), // SamplesPerPixel = 3
+            dng_builder::long(0x0116, 4),
+            dng_builder::long(0x0117, strip.len() as u32),
+        ],
+        &strip,
+        0x0111,
+    );
+    assert_eq!(classify(&rgb_tiff), FileFormat::Unknown);
+    assert!(!zenraw::is_raw_file(&rgb_tiff));
+
+    let rgba_strip = vec![255u8; 4 * 4 * 4];
+    let rgba_tiff = build_tiff(
+        vec![
+            dng_builder::long(0x0100, 4),
+            dng_builder::long(0x0101, 4),
+            shorts(0x0102, &[8, 8, 8, 8]),
+            dng_builder::short(0x0103, 5), // LZW
+            dng_builder::short(0x0106, 2), // RGB
+            dng_builder::long(0x0111, 0),
+            dng_builder::short(0x0115, 4),
+            dng_builder::long(0x0116, 4),
+            dng_builder::long(0x0117, rgba_strip.len() as u32),
+        ],
+        &rgba_strip,
+        0x0111,
+    );
+    assert_eq!(classify(&rgba_tiff), FileFormat::Unknown);
+    assert!(!zenraw::is_raw_file(&rgba_tiff));
+
+    let gray_strip = vec![64u8; 4 * 4 * 2];
+    let gray16_tiff = build_tiff(
+        vec![
+            dng_builder::long(0x0100, 4),
+            dng_builder::long(0x0101, 4),
+            dng_builder::short(0x0102, 16),
+            dng_builder::short(0x0103, 1),
+            dng_builder::short(0x0106, 1), // BlackIsZero
+            dng_builder::long(0x0111, 0),
+            dng_builder::short(0x0115, 1),
+            dng_builder::long(0x0116, 4),
+            dng_builder::long(0x0117, gray_strip.len() as u32),
+        ],
+        &gray_strip,
+        0x0111,
+    );
+    assert_eq!(classify(&gray16_tiff), FileFormat::Unknown);
+    assert!(!zenraw::is_raw_file(&gray16_tiff));
+
+    #[cfg(feature = "zencodec")]
+    {
+        assert!(!(zenraw::RAW_FORMAT.detect)(&rgb_tiff));
+        assert!(!(zenraw::DNG_FORMAT.detect)(&rgb_tiff));
+        assert!(!(zenraw::RAW_FORMAT.detect)(&rgba_tiff));
+        assert!(!(zenraw::RAW_FORMAT.detect)(&gray16_tiff));
+    }
+}
+
+#[cfg(feature = "zencodec")]
+#[test]
+fn raw_format_and_dng_format_align_with_builtin_image_format_variants() {
+    use std::borrow::Cow;
+    use zencodec::ImageFormat;
+    use zencodec::decode::{Decode, DecodeJob, DecoderConfig};
+
+    assert_eq!(zenraw::RAW_FORMAT.image_format, Some(ImageFormat::Raw));
+    assert_eq!(zenraw::RAW_FORMAT.to_image_format(), ImageFormat::Raw);
+    assert_eq!(zenraw::DNG_FORMAT.image_format, Some(ImageFormat::Dng));
+    assert_eq!(zenraw::DNG_FORMAT.to_image_format(), ImageFormat::Dng);
+    assert_eq!(
+        zenraw::RawDecoderConfig::formats(),
+        &[ImageFormat::Dng, ImageFormat::Raw]
+    );
+
+    let (w, h) = (16u32, 16u32);
+    let strip = vec![0x30u8; (w * h * 2) as usize];
+    let dng = build_synthetic_bayer_dng(w, h, 16, 1, 1, &strip, vec![]);
+    let dng_info = zenraw::RawDecoderConfig::new().job().probe(&dng).unwrap();
+    assert_eq!(dng_info.format, ImageFormat::Dng);
+    let dng_out = zenraw::RawDecoderConfig::new()
+        .job()
+        .decoder(Cow::Borrowed(&dng), &[])
+        .unwrap()
+        .decode()
+        .unwrap();
+    assert_eq!(dng_out.info().format, ImageFormat::Dng);
+
+    // Non-DNG TIFF-EP CFA classifies as FileFormat::TiffRaw -> ImageFormat::Raw
+    let tiff_ep = build_tiff(
+        vec![
+            dng_builder::long(0x00FE, 0),
+            dng_builder::long(0x0100, w),
+            dng_builder::long(0x0101, h),
+            dng_builder::short(0x0102, 16),
+            dng_builder::short(0x0103, 1),
+            dng_builder::short(0x0106, 32803),
+            dng_builder::long(0x0111, 0),
+            dng_builder::short(0x0112, 1),
+            dng_builder::short(0x0115, 1),
+            dng_builder::long(0x0116, h),
+            dng_builder::long(0x0117, strip.len() as u32),
+            shorts(0x828D, &[2, 2]),
+            dng_builder::bytes(0x828E, &[0, 1, 1, 2]),
+        ],
+        &strip,
+        0x0111,
+    );
+    assert!((zenraw::RAW_FORMAT.detect)(&tiff_ep));
+    assert!(!(zenraw::DNG_FORMAT.detect)(&tiff_ep));
+    let raw_info = zenraw::RawDecoderConfig::new()
+        .job()
+        .probe(&tiff_ep)
+        .unwrap();
+    assert_eq!(raw_info.format, ImageFormat::Raw);
+}
+
+#[cfg(feature = "zencodec")]
+#[test]
+fn orientation_hint_correct_rotates_pixels_and_resets_orientation_metadata() {
+    use std::borrow::Cow;
+    use zencodec::decode::{Decode, DecodeJob, DecoderConfig};
+    use zencodec::{Orientation, OrientationHint};
+
+    // Asymmetric 24x16 image with bright top-left quadrant and dark elsewhere.
+    let (w, h) = (24u32, 16u32);
+    let mut strip = Vec::with_capacity((w * h * 2) as usize);
+    for y in 0..h {
+        for x in 0..w {
+            let v: u16 = if x < 8 && y < 8 { 50_000 } else { 4_000 };
+            strip.extend_from_slice(&v.to_le_bytes());
+        }
+    }
+
+    // EXIF Orientation = 6 (Rotate 90 CW): top-left (0..8, 0..8) moves to top-right (8..16, 0..8).
+    let mut dng = build_synthetic_bayer_dng(w, h, 16, 1, 1, &strip, vec![]);
+    let orient_pos = dng
+        .windows(6)
+        .position(|win| win == [0x12, 0x01, 0x03, 0x00, 0x01, 0x00])
+        .expect("find orientation entry");
+    dng[orient_pos + 8] = 6;
+
+    let preserve_out = zenraw::RawDecoderConfig::new()
+        .job()
+        .with_orientation(OrientationHint::Preserve)
+        .decoder(Cow::Borrowed(&dng), &[])
+        .unwrap()
+        .decode()
+        .unwrap();
+    assert_eq!((preserve_out.width(), preserve_out.height()), (24, 16));
+    assert_eq!(preserve_out.info().orientation, Orientation::Rotate90);
+
+    let correct_job = zenraw::RawDecoderConfig::new()
+        .job()
+        .with_orientation(OrientationHint::Correct);
+    let out_info = correct_job.output_info(&dng).unwrap();
+    assert_eq!((out_info.width, out_info.height), (16, 24));
+    assert_eq!(out_info.orientation_applied, Orientation::Rotate90);
+
+    let correct_out = correct_job
+        .decoder(Cow::Borrowed(&dng), &[])
+        .unwrap()
+        .decode()
+        .unwrap();
+    assert_eq!((correct_out.width(), correct_out.height()), (16, 24));
+    assert_eq!(correct_out.info().orientation, Orientation::Identity);
+
+    // Check pixel luminance in the 4 corners of the rotated 16x24 output (RGB16).
+    let samples = correct_out.pixels().as_contiguous_samples::<u16>().unwrap();
+    let luma = |x: u32, y: u32| -> u32 {
+        let idx = ((y * 16 + x) * 3) as usize;
+        u32::from(samples[idx]) + u32::from(samples[idx + 1]) + u32::from(samples[idx + 2])
+    };
+    let top_right = luma(12, 3);
+    let top_left = luma(3, 3);
+    let bottom_left = luma(3, 20);
+    let bottom_right = luma(12, 20);
+    assert!(
+        top_right > top_left * 2 && top_right > bottom_left * 2 && top_right > bottom_right * 2,
+        "expected bright quadrant rotated to top-right: tl={top_left} tr={top_right} bl={bottom_left} br={bottom_right}"
+    );
+}
